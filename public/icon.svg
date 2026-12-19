@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#153E75"/>
+  <!-- Crisp geometric ₹ glyph (Indian Rupee) -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="168" y1="142" x2="344" y2="142"/>
+    <line x1="168" y1="210" x2="344" y2="210"/>
+    <path d="M214 142 C278 142, 306 168, 306 210 C306 254, 272 280, 174 280 L312 390"/>
+  </g>
+</svg>

@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account record stored under users/{userId} on sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 254,
+          "format": "email",
+          "description": "Verified email address from Firebase Auth."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Display name from Google Auth profile (empty string if unavailable)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore Timestamp set once via serverTimestamp() on first sign-in."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore Timestamp updated via serverTimestamp() on each sign-in."
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "createdAt",
+        "lastLoginAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "A single personal expense recorded in Indian Rupees (INR) belonging to one authenticated user.",
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in INR (> 0 and <= 100000000, up to 2 decimal places)."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Food",
+            "Transport",
+            "Shopping",
+            "Bills",
+            "Health",
+            "Fun",
+            "Education",
+            "Other"
+          ],
+          "description": "Spending category."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Optional short note describing the expense."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^(19|20|21)\\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+          "description": "Local calendar date in YYYY-MM-DD format."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore Timestamp set via serverTimestamp() on create and immutable on update."
+        }
+      },
+      "required": [
+        "amount",
+        "category",
+        "note",
+        "date",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile document containing email, displayName, createdAt, and lastLoginAt. Accessible only by the owning verified user; listing is denied."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "Private expense documents owned strictly by the authenticated user matching userId."
+    }
+  }
+}

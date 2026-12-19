@@ -1,0 +1,6 @@
+{
+  "name": "RupeeFlow — Personal Expense Tracker",
+  "description": "A clean Material Design 3 personal expense tracker for Indian users with Indian Rupee (₹) formatting, charts, category breakdowns, dark mode, and CSV backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
