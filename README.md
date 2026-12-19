@@ -114,9 +114,4 @@ The app opens at `http://localhost:3000`. To use your own Firebase project, repl
  
 ---
  
-## 👩‍💻 Author
- 
-**Ankita Harihar (Ani)**, aspiring AI Engineer
- 
-[GitHub](https://github.com/ankitaharihar) · [LinkedIn](https://www.linkedin.com/in/ankita-harihar/) · [Medium](https://medium.com/@AnkitaHarihar)
- 
+
