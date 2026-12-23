@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "studio.ai.rupeeflow_ani.twa",
+      "sha256_cert_fingerprints": [
+        "FE:18:9E:AE:8B:7F:8A:87:33:55:D4:08:93:FE:CC:73:C4:7A:CC:B1:74:DC:8F:EB:34:00:08:55:33:2F:D8:F7"
+      ]
+    }
+  }
+]

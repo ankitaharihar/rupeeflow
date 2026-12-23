@@ -35,13 +35,14 @@ import {
   batchImportExpenses,
   deleteExpense,
   fetchMoreExpensesInRange,
+  getTotalSpentInRange,
   hasAnyExpense,
   restoreExpense,
   subscribeExpensesInRange,
   updateExpense,
   type ExpenseCursor,
 } from './services/expenses';
-import { upsertUserProfile } from './services/userProfile';
+import { updateMonthlyBudget, upsertUserProfile } from './services/userProfile';
 import {
   addDays,
   formatDayGroupLabel,
@@ -71,6 +72,7 @@ interface SnackbarState {
   message: string;
   actionLabel?: string;
   undoExpense?: Expense;
+  variant?: 'default' | 'warning';
 }
 
 export default function App() {
@@ -81,6 +83,10 @@ export default function App() {
   const [period, setPeriod] = useState<PeriodTab>('Month');
   const [offset, setOffset] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<ExpenseCategory | null>(null);
+
+  // User monthly budget (stored on users/{uid}.monthlyBudget; 0 means unset)
+  const [monthlyBudget, setMonthlyBudget] = useState<number>(0);
+  const [budgetLoading, setBudgetLoading] = useState<boolean>(true);
 
   // Period-scoped Firestore state (page 1 live + cursor-paginated older pages)
   const [liveExpenses, setLiveExpenses] = useState<Expense[]>([]);
@@ -102,6 +108,19 @@ export default function App() {
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [pendingSharedSms, setPendingSharedSms] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const sharedText = [params.get('text'), params.get('title'), params.get('url')]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .join(' ')
+      .trim();
+    if (params.get('share') === 'sms' || sharedText) {
+      window.history.replaceState({}, '', window.location.pathname);
+      return sharedText || null;
+    }
+    return null;
+  });
   const [showAndroidCode, setShowAndroidCode] = useState(false);
 
   const [snackbar, setSnackbar] = useState<SnackbarState | null>(null);
@@ -150,6 +169,8 @@ export default function App() {
       setAuthReady(true);
       if (!nextUser) {
         syncedProfileUidRef.current = null;
+        setMonthlyBudget(0);
+        setBudgetLoading(false);
         setLiveExpenses([]);
         setExtraExpenses([]);
         setHasMoreExpenses(false);
@@ -166,10 +187,22 @@ export default function App() {
       }
 
       if (syncedProfileUidRef.current !== nextUser.uid) {
-        syncedProfileUidRef.current = nextUser.uid;
-        void upsertUserProfile(nextUser).catch(() => {
-          syncedProfileUidRef.current = null;
-        });
+        const activeUid = nextUser.uid;
+        syncedProfileUidRef.current = activeUid;
+        setBudgetLoading(true);
+        void upsertUserProfile(nextUser)
+          .then(({ monthlyBudget: savedBudget }) => {
+            if (syncedProfileUidRef.current === activeUid) {
+              setMonthlyBudget(savedBudget);
+              setBudgetLoading(false);
+            }
+          })
+          .catch(() => {
+            if (syncedProfileUidRef.current === activeUid) {
+              syncedProfileUidRef.current = null;
+              setBudgetLoading(false);
+            }
+          });
       }
     });
     return unsubscribe;
@@ -229,7 +262,19 @@ export default function App() {
     };
   }, [authReady, uid, queryStartISO, queryEndISO, retryKey]);
 
-  const showSnackbar = (message: string, undoExpense?: Expense) => {
+  // Auto-open Add Expense SMS parser when text arrives via PWA share_target
+  useEffect(() => {
+    if (!authReady || !uid || loadingExpenses || !pendingSharedSms) return;
+    setEditingExpense(null);
+    setView('reports');
+    setSheetOpen(true);
+  }, [authReady, uid, loadingExpenses, pendingSharedSms]);
+
+  const showSnackbar = (
+    message: string,
+    undoExpense?: Expense,
+    variant: 'default' | 'warning' = 'default'
+  ) => {
     if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
     const id = Date.now();
     setSnackbar({
@@ -237,10 +282,11 @@ export default function App() {
       message,
       actionLabel: undoExpense ? 'UNDO' : undefined,
       undoExpense,
+      variant,
     });
     snackbarTimerRef.current = window.setTimeout(() => {
       setSnackbar((curr) => (curr?.id === id ? null : curr));
-    }, undoExpense ? 5500 : 3200);
+    }, undoExpense || variant === 'warning' ? 5500 : 3200);
   };
 
   const dismissSnackbar = () => {
@@ -275,6 +321,15 @@ export default function App() {
     }
   };
 
+  const handleSaveBudget = async (amount: number) => {
+    if (!uid) throw new Error('Please sign in to save your monthly budget.');
+    const saved = await updateMonthlyBudget(uid, amount);
+    setMonthlyBudget(saved);
+    showSnackbar(
+      saved > 0 ? `Monthly budget set to ${formatINR(saved)}` : 'Monthly budget cleared'
+    );
+  };
+
   const handleSaveExpense = async (data: {
     id?: string;
     amount: number;
@@ -283,6 +338,24 @@ export default function App() {
     date: string;
   }) => {
     if (!uid) throw new Error('Please sign in to save expenses.');
+
+    const currentMonthRange = getPeriodRange('Month', 0);
+    const inCurrentMonth =
+      data.date >= currentMonthRange.startISO && data.date <= currentMonthRange.endISO;
+    const hasExactCurrentMonthTotal =
+      period === 'Month' && offset === 0 && !hasMoreExpenses;
+
+    const showOverBudgetWarning = (monthTotal: number) => {
+      const overBy = Math.round((monthTotal - monthlyBudget) * 100) / 100;
+      if (overBy > 0) {
+        showSnackbar(
+          `Heads up: this puts you ${formatINR(overBy)} over your monthly budget.`,
+          undefined,
+          'warning'
+        );
+      }
+    };
+
     if (data.id) {
       const existing = expenses.find((item) => item.id === data.id);
       if (
@@ -294,6 +367,15 @@ export default function App() {
       ) {
         return;
       }
+      const oldAmountInCurrentMonth =
+        existing &&
+        existing.date >= currentMonthRange.startISO &&
+        existing.date <= currentMonthRange.endISO
+          ? existing.amount
+          : 0;
+      const newAmountInCurrentMonth = inCurrentMonth ? data.amount : 0;
+      const increasedCurrentMonth = newAmountInCurrentMonth > oldAmountInCurrentMonth;
+
       await updateExpense(uid, data.id, {
         amount: data.amount,
         category: data.category,
@@ -308,7 +390,25 @@ export default function App() {
             : item
         )
       );
-      showSnackbar('Expense updated');
+      if (monthlyBudget > 0 && inCurrentMonth && increasedCurrentMonth) {
+        if (hasExactCurrentMonthTotal) {
+          const projected = totalAmount - oldAmountInCurrentMonth + newAmountInCurrentMonth;
+          if (projected > monthlyBudget) {
+            showOverBudgetWarning(projected);
+          } else {
+            showSnackbar('Expense updated');
+          }
+        } else {
+          showSnackbar('Expense updated');
+          void getTotalSpentInRange(uid, currentMonthRange.startISO, currentMonthRange.endISO)
+            .then((monthTotal) => {
+              if (monthTotal > monthlyBudget) showOverBudgetWarning(monthTotal);
+            })
+            .catch(() => {});
+        }
+      } else {
+        showSnackbar('Expense updated');
+      }
     } else {
       await addExpense(uid, {
         amount: data.amount,
@@ -317,7 +417,25 @@ export default function App() {
         date: data.date,
       });
       setAccountHasExpenses(true);
-      showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+      if (monthlyBudget > 0 && inCurrentMonth) {
+        if (hasExactCurrentMonthTotal) {
+          const projected = totalAmount + data.amount;
+          if (projected > monthlyBudget) {
+            showOverBudgetWarning(projected);
+          } else {
+            showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+          }
+        } else {
+          showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+          void getTotalSpentInRange(uid, currentMonthRange.startISO, currentMonthRange.endISO)
+            .then((monthTotal) => {
+              if (monthTotal > monthlyBudget) showOverBudgetWarning(monthTotal);
+            })
+            .catch(() => {});
+        }
+      } else {
+        showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+      }
     }
   };
 
@@ -625,6 +743,9 @@ export default function App() {
         <SettingsScreen
           userId={user.uid}
           userEmail={user.email}
+          monthlyBudget={monthlyBudget}
+          budgetLoading={budgetLoading}
+          onSaveBudget={handleSaveBudget}
           themeMode={themeMode}
           onChangeTheme={setThemeMode}
           onSignOut={handleSignOut}
@@ -830,6 +951,63 @@ export default function App() {
                 </div>
               </section>
 
+              {/* Monthly Budget Progress Card (current month only, when budget is set) */}
+              {period === 'Month' && offset === 0 && monthlyBudget > 0 && (() => {
+                const rawPercent = (totalAmount / monthlyBudget) * 100;
+                const displayPercent = Math.round(rawPercent);
+                const isOver = totalAmount > monthlyBudget;
+                const isNear = !isOver && rawPercent >= 80;
+                const overBy = Math.round((totalAmount - monthlyBudget) * 100) / 100;
+                const barWidth = Math.min(100, Math.max(0, rawPercent));
+                const barClass = isOver
+                  ? 'bg-red-600 dark:bg-red-500'
+                  : isNear
+                  ? 'bg-orange-500 dark:bg-orange-400'
+                  : 'bg-emerald-500 dark:bg-emerald-400';
+                const statusTextClass = isOver
+                  ? 'text-red-700 dark:text-red-400'
+                  : isNear
+                  ? 'text-orange-700 dark:text-orange-400'
+                  : 'text-emerald-700 dark:text-emerald-400';
+
+                return (
+                  <section
+                    aria-label="Monthly budget progress"
+                    className="rounded-2xl bg-white dark:bg-[#151D30] p-4 sm:p-5 shadow-sm border border-slate-200/70 dark:border-slate-800"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {formatINR(totalAmount)} of {formatINR(monthlyBudget)} used ({displayPercent}%)
+                      </p>
+                    </div>
+
+                    <div
+                      role="progressbar"
+                      aria-label="Monthly budget used"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.min(100, Math.max(0, displayPercent))}
+                      className="mt-3 h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${barClass}`}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
+
+                    {isOver ? (
+                      <p className={`mt-2.5 text-xs font-semibold tabular-nums ${statusTextClass}`}>
+                        Over budget by {formatINR(overBy)}
+                      </p>
+                    ) : isNear ? (
+                      <p className={`mt-2.5 text-xs font-semibold tabular-nums ${statusTextClass}`}>
+                        You&apos;ve used {displayPercent}% of your monthly budget
+                      </p>
+                    ) : null}
+                  </section>
+                );
+              })()}
+
               {/* Bar Chart */}
               <ExpenseBarChart period={period} data={chartData} isDark={isDark} />
 
@@ -939,19 +1117,22 @@ export default function App() {
       <ExpenseFormSheet
         isOpen={sheetOpen}
         editingExpense={editingExpense}
+        initialSharedSms={pendingSharedSms}
+        onConsumeSharedSms={() => setPendingSharedSms(null)}
         isDark={isDark}
         onClose={() => setSheetOpen(false)}
         onSave={handleSaveExpense}
         onDelete={handleDeleteExpense}
       />
 
-      {/* Undo Snackbar */}
+      {/* Undo / Warning Snackbar */}
       {snackbar && (
         <Snackbar
           message={snackbar.message}
           actionLabel={snackbar.actionLabel}
           onAction={snackbar.undoExpense ? handleUndoDelete : undefined}
           onDismiss={dismissSnackbar}
+          variant={snackbar.variant}
         />
       )}
 

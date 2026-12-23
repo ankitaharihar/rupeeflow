@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, Check, Delete, Loader2, Trash2, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  ClipboardPaste,
+  Delete,
+  Loader2,
+  MessageSquareText,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   CATEGORIES,
   CATEGORY_META,
@@ -9,6 +18,11 @@ import {
 } from '../types/expense';
 import { addDays, getTodayISO, toISODate } from '../utils/dates';
 import { formatINR } from '../utils/format';
+import {
+  MAX_SMS_INPUT_LENGTH,
+  maskSensitiveNumbers,
+  parseBankSms,
+} from '../utils/sms';
 import { MAX_AMOUNT, MAX_NOTE_LENGTH } from '../services/expenses';
 import { getUserFriendlyFirestoreError } from '../firebase';
 import { CategoryIcon } from './CategoryIcon';
@@ -16,6 +30,8 @@ import { CategoryIcon } from './CategoryIcon';
 interface ExpenseFormSheetProps {
   isOpen: boolean;
   editingExpense: Expense | null;
+  initialSharedSms?: string | null;
+  onConsumeSharedSms?: () => void;
   isDark: boolean;
   onClose: () => void;
   onSave: (data: {
@@ -49,6 +65,8 @@ function sanitizeAmountInput(next: string): string {
 export function ExpenseFormSheet({
   isOpen,
   editingExpense,
+  initialSharedSms,
+  onConsumeSharedSms,
   isDark,
   onClose,
   onSave,
@@ -63,21 +81,75 @@ export function ExpenseFormSheet({
   const [saving, setSaving] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
 
+  // SMS parsing state (held strictly in memory; cleared on close/parse)
+  const [smsOpen, setSmsOpen] = useState(false);
+  const [smsText, setSmsText] = useState('');
+  const [smsParsing, setSmsParsing] = useState(false);
+  const [smsError, setSmsError] = useState('');
+  const [prefilledFromSms, setPrefilledFromSms] = useState(false);
+
   const amountInputRef = useRef<HTMLInputElement>(null);
   const backdropPointerDownRef = useRef(false);
+  const autoParsedSmsRef = useRef<string | null>(null);
+
+  const runSmsParse = useCallback(async (textToParse: string) => {
+    const masked = maskSensitiveNumbers(textToParse.trim());
+    if (!masked) {
+      setSmsError('Please paste a bank or UPI SMS first.');
+      return;
+    }
+
+    setSmsError('');
+    setSmsParsing(true);
+    setPrefilledFromSms(false);
+    try {
+      const result = await parseBankSms(masked);
+      if (!result.valid) {
+        setSmsError(result.message);
+        return;
+      }
+
+      setRawAmount(String(result.data.amount));
+      setCategory(result.data.category);
+      setNote(result.data.merchant.slice(0, MAX_NOTE_LENGTH));
+      setDate(result.data.date);
+      setError('');
+      setSaveError('');
+      setKeypadOpen(false);
+      setSmsText('');
+      setSmsError('');
+      setSmsOpen(false);
+      setPrefilledFromSms(true);
+    } finally {
+      setSmsParsing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSmsText('');
+      setSmsError('');
+      setSmsOpen(false);
+      setSmsParsing(false);
+      setPrefilledFromSms(false);
+      autoParsedSmsRef.current = null;
+      return;
+    }
     if (editingExpense) {
       setRawAmount(String(editingExpense.amount));
       setCategory(editingExpense.category);
       setNote(editingExpense.note);
       setDate(editingExpense.date);
+      setSmsOpen(false);
+      setSmsText('');
+      setSmsError('');
+      setPrefilledFromSms(false);
     } else {
       setRawAmount('');
       setCategory('Food');
       setNote('');
       setDate(getTodayISO());
+      setPrefilledFromSms(false);
     }
     setError('');
     setSaveError('');
@@ -85,6 +157,22 @@ export function ExpenseFormSheet({
     setKeypadOpen(false);
     backdropPointerDownRef.current = false;
   }, [isOpen, editingExpense]);
+
+  // Handle SMS shared into RupeeFlow via PWA share_target
+  useEffect(() => {
+    if (!isOpen || editingExpense || !initialSharedSms) return;
+    if (autoParsedSmsRef.current === initialSharedSms) return;
+    autoParsedSmsRef.current = initialSharedSms;
+
+    const masked = maskSensitiveNumbers(initialSharedSms.trim()).slice(0, MAX_SMS_INPUT_LENGTH);
+    onConsumeSharedSms?.();
+    if (!masked) return;
+
+    setSmsOpen(true);
+    setSmsText(masked);
+    setSmsError('');
+    void runSmsParse(masked);
+  }, [isOpen, editingExpense, initialSharedSms, onConsumeSharedSms, runSmsParse]);
 
   const appendKey = useCallback((key: string) => {
     setError('');
@@ -168,11 +256,33 @@ export function ExpenseFormSheet({
     }
   }, [editingExpense, onDelete, saving, onClose]);
 
+  const handlePasteClipboard = async () => {
+    setSmsError('');
+    if (!navigator.clipboard?.readText) {
+      setSmsError('Long-press the box above and tap Paste.');
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setSmsError('Your clipboard is empty.');
+        return;
+      }
+      setSmsText(maskSensitiveNumbers(text.trim()).slice(0, MAX_SMS_INPUT_LENGTH));
+    } catch {
+      setSmsError('Long-press the box above and tap Paste.');
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) {
-        if (keypadOpen) {
+      if (e.key === 'Escape' && !saving && !smsParsing) {
+        if (smsOpen) {
+          setSmsOpen(false);
+          setSmsText('');
+          setSmsError('');
+        } else if (keypadOpen) {
           setKeypadOpen(false);
         } else {
           onClose();
@@ -181,7 +291,7 @@ export function ExpenseFormSheet({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, keypadOpen, saving, onClose]);
+  }, [isOpen, keypadOpen, smsOpen, saving, smsParsing, onClose]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -241,11 +351,113 @@ export function ExpenseFormSheet({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto slim-scroll px-4 sm:px-5 py-4 space-y-4">
-          {/* Clickable Amount Box — opens the number keypad right on click */}
-          <div>
-            <div
-              onClick={openAmountKeypad}
-              className={`rounded-2xl bg-slate-50 dark:bg-slate-900/70 px-4 py-3 flex items-center gap-2 border transition-colors cursor-pointer ${
+          {/* Paste bank SMS button / inline parser (add mode only) */}
+          {!editingExpense && !smsOpen && !keypadOpen && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSmsOpen(true);
+                  setSmsError('');
+                  setKeypadOpen(false);
+                }}
+                className="w-full h-11 rounded-2xl bg-[#E8F0FE] dark:bg-blue-950/50 hover:bg-[#D9E7FD] dark:hover:bg-blue-950/80 border border-[#153E75]/15 dark:border-blue-400/20 text-[#153E75] dark:text-blue-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <MessageSquareText className="w-4 h-4 shrink-0" />
+                <span>Paste bank SMS</span>
+              </button>
+              {prefilledFromSms && (
+                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-900/60 px-3 py-2 flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                    Filled from SMS — please review and tap Save.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {smsOpen && !editingExpense ? (
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-3 animate-modal-fade">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="bank-sms-input"
+                  className="text-xs font-semibold text-slate-800 dark:text-slate-100"
+                >
+                  Paste bank or UPI SMS
+                </label>
+                <button
+                  type="button"
+                  onClick={handlePasteClipboard}
+                  disabled={smsParsing}
+                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#153E75] dark:text-blue-300 flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Paste</span>
+                </button>
+              </div>
+
+              <textarea
+                id="bank-sms-input"
+                rows={4}
+                value={smsText}
+                onChange={(e) => {
+                  setSmsError('');
+                  setSmsText(maskSensitiveNumbers(e.target.value));
+                }}
+                maxLength={MAX_SMS_INPUT_LENGTH}
+                disabled={smsParsing}
+                placeholder="e.g., Rs.450.00 debited from A/c XXXX1234 to Swiggy on 19-12-26."
+                className="w-full rounded-xl bg-white dark:bg-[#151D30] border border-slate-200 dark:border-slate-700 px-3 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#153E75] dark:focus:ring-blue-400 resize-none disabled:opacity-60"
+              />
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Raw SMS text is never saved. Account numbers are masked automatically.
+              </p>
+
+              {smsError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 px-3 py-2 flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                  <p className="text-xs leading-relaxed text-red-700 dark:text-red-300">
+                    {smsError}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSmsOpen(false);
+                    setSmsText('');
+                    setSmsError('');
+                  }}
+                  disabled={smsParsing}
+                  className="h-11 px-4 rounded-full text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runSmsParse(smsText)}
+                  disabled={smsParsing || !smsText.trim()}
+                  className="flex-1 h-11 rounded-full bg-[#153E75] hover:bg-[#10305B] dark:bg-blue-500 dark:hover:bg-blue-400 text-white dark:text-slate-950 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {smsParsing && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{smsParsing ? 'Reading SMS...' : 'Extract expense'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Clickable Amount Box — opens the number keypad right on click */}
+              <div>
+                <div
+                  onClick={openAmountKeypad}
+                  className={`rounded-2xl bg-slate-50 dark:bg-slate-900/70 px-4 py-3 flex items-center gap-2 border transition-colors cursor-pointer ${
                 keypadOpen
                   ? 'border-[#153E75] dark:border-blue-400 ring-2 ring-[#153E75]/20 dark:ring-blue-400/25'
                   : 'border-slate-200 dark:border-slate-700 hover:border-[#153E75]/60 dark:hover:border-blue-400/60'
@@ -457,43 +669,47 @@ export function ExpenseFormSheet({
               </div>
             </>
           )}
+            </>
+          )}
         </div>
 
         {/* Sticky Footer Save Button */}
-        <div className="px-4 sm:px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-[#151D30] shrink-0 space-y-2.5">
-          {saveError && (
-            <div
-              role="alert"
-              className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 px-3 py-2 flex items-start gap-2"
+        {!smsOpen && (
+          <div className="px-4 sm:px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-[#151D30] shrink-0 space-y-2.5">
+            {saveError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 px-3 py-2 flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                <p className="text-xs leading-relaxed text-red-700 dark:text-red-300 break-words">
+                  {saveError}
+                </p>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={saving}
+              className={`w-full h-12 rounded-full text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer shadow-md flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-not-allowed ${
+                canSave
+                  ? 'bg-[#C2185B] hover:bg-[#AD1457] text-white shadow-[#C2185B]/25'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shadow-none'
+              }`}
             >
-              <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-              <p className="text-xs leading-relaxed text-red-700 dark:text-red-300 break-words">
-                {saveError}
-              </p>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={saving}
-            className={`w-full h-12 rounded-full text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer shadow-md flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-not-allowed ${
-              canSave
-                ? 'bg-[#C2185B] hover:bg-[#AD1457] text-white shadow-[#C2185B]/25'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shadow-none'
-            }`}
-          >
-            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>
-              {saving
-                ? editingExpense
-                  ? 'Saving changes...'
-                  : 'Saving expense...'
-                : editingExpense
-                ? 'Save changes'
-                : 'Save expense'}
-            </span>
-          </button>
-        </div>
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {saving
+                  ? editingExpense
+                    ? 'Saving changes...'
+                    : 'Saving expense...'
+                  : editingExpense
+                  ? 'Save changes'
+                  : 'Save expense'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>,
     document.body

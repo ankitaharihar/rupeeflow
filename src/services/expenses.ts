@@ -232,6 +232,32 @@ export async function getExpenseSummaryStats(userId: string): Promise<ExpenseSum
 }
 
 /**
+ * Server-side sum aggregation for a date range [startISO, endISO].
+ * Used for non-blocking monthly budget warnings when saving from other tabs.
+ */
+export async function getTotalSpentInRange(
+  userId: string,
+  startISO: string,
+  endISO: string
+): Promise<number> {
+  const path = getExpensesPath(userId);
+  try {
+    const rangeQuery = query(
+      collection(db, path),
+      where('date', '>=', startISO),
+      where('date', '<=', endISO)
+    );
+    const snapshot = await getAggregateFromServer(rangeQuery, {
+      totalAmount: sum('amount'),
+    });
+    const total = snapshot.data().totalAmount;
+    return typeof total === 'number' && Number.isFinite(total) ? total : 0;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
  * One-time paginated full read used only for explicit user actions:
  * CSV export, CSV import deduplication/replace, and Clear all.
  */

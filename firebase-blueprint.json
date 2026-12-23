@@ -27,6 +27,12 @@
           "type": "string",
           "format": "date-time",
           "description": "Server-assigned Firestore Timestamp updated via serverTimestamp() on each sign-in."
+        },
+        "monthlyBudget": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000,
+          "description": "Optional monthly spending budget in INR (0 means no budget)."
         }
       },
       "required": [

@@ -34,6 +34,8 @@ Installable on Android as an app (PWA), with data stored securely in the cloud a
 | Backup | Export all expenses to CSV and import them back |
 | Installable | PWA with app icon, full-screen standalone mode, offline indicator |
 | Dark mode | Light and dark themes |
+| Monthly budget | Monthly budget with progress bar and overspend warnings |
+| Add from SMS | Paste a bank SMS and AI fills in the amount and category |
  
 ---
  

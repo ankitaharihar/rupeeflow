@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ChevronRight,
   Code2,
@@ -21,11 +21,15 @@ import {
   getExpenseSummaryStats,
   type ExpenseSummaryStats,
 } from '../services/expenses';
+import { MAX_MONTHLY_BUDGET } from '../services/userProfile';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsScreenProps {
   userId: string;
   userEmail: string | null;
+  monthlyBudget: number;
+  budgetLoading: boolean;
+  onSaveBudget: (amount: number) => Promise<void>;
   themeMode: ThemeMode;
   onChangeTheme: (mode: ThemeMode) => void;
   onSignOut: () => Promise<void>;
@@ -42,6 +46,9 @@ interface SettingsScreenProps {
 export function SettingsScreen({
   userId,
   userEmail,
+  monthlyBudget,
+  budgetLoading,
+  onSaveBudget,
   themeMode,
   onChangeTheme,
   onSignOut,
@@ -52,7 +59,13 @@ export function SettingsScreen({
 }: SettingsScreenProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [busyAction, setBusyAction] = useState<'none' | 'export' | 'import' | 'clear' | 'signout'>('none');
+  const [busyAction, setBusyAction] = useState<
+    'none' | 'export' | 'import' | 'clear' | 'signout' | 'budget'
+  >('none');
+  const [budgetInput, setBudgetInput] = useState(() =>
+    monthlyBudget > 0 ? String(monthlyBudget) : ''
+  );
+  const [budgetError, setBudgetError] = useState('');
   const [stats, setStats] = useState<ExpenseSummaryStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState('');
@@ -62,6 +75,10 @@ export function SettingsScreen({
     skipped: number;
     fileName: string;
   } | null>(null);
+
+  useEffect(() => {
+    setBudgetInput(monthlyBudget > 0 ? String(monthlyBudget) : '');
+  }, [monthlyBudget]);
 
   useEffect(() => {
     let active = true;
@@ -175,6 +192,55 @@ export function SettingsScreen({
     }
   };
 
+  const handleSaveBudgetSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busyAction !== 'none' || budgetLoading) return;
+    setBudgetError('');
+
+    const raw = budgetInput.trim();
+    let parsed = 0;
+    if (raw !== '') {
+      parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_MONTHLY_BUDGET) {
+        setBudgetError('Enter a budget between ₹0 and ₹1,00,00,000.');
+        return;
+      }
+      parsed = Math.round(parsed * 100) / 100;
+    }
+
+    setBusyAction('budget');
+    try {
+      await onSaveBudget(parsed);
+      setBudgetInput(parsed > 0 ? String(parsed) : '');
+    } catch (err) {
+      setBudgetError(
+        getUserFriendlyFirestoreError(err, 'Could not save monthly budget. Please try again.')
+      );
+    } finally {
+      setBusyAction('none');
+    }
+  };
+
+  const handleClearBudget = async () => {
+    if (busyAction !== 'none' || budgetLoading) return;
+    setBudgetError('');
+    if (monthlyBudget <= 0) {
+      setBudgetInput('');
+      return;
+    }
+    setBusyAction('budget');
+    try {
+      await onSaveBudget(0);
+      setBudgetInput('');
+    } catch (err) {
+      setBudgetError(
+        getUserFriendlyFirestoreError(err, 'Could not clear monthly budget. Please try again.')
+      );
+    } finally {
+      setBusyAction('none');
+    }
+  };
+
   const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
     { value: 'light', label: 'Light', icon: Sun },
     { value: 'dark', label: 'Dark', icon: Moon },
@@ -213,6 +279,70 @@ export function SettingsScreen({
             <span>Sign out</span>
           </button>
         </div>
+      </section>
+
+      {/* Monthly Budget */}
+      <section className="rounded-2xl bg-white dark:bg-[#151D30] p-4 sm:p-5 shadow-sm border border-slate-200/70 dark:border-slate-800">
+        <form onSubmit={handleSaveBudgetSubmit} noValidate>
+          <label
+            htmlFor="monthly-budget-input"
+            className="block text-base font-semibold text-slate-900 dark:text-slate-100"
+          >
+            Monthly budget (₹)
+          </label>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {budgetLoading
+              ? 'Loading your budget...'
+              : monthlyBudget > 0
+              ? `Current budget: ${formatINR(monthlyBudget)} / month. Leave empty or enter 0 to remove.`
+              : 'Optional. Leave empty or enter 0 for no monthly budget.'}
+          </p>
+
+          <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <input
+              id="monthly-budget-input"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={MAX_MONTHLY_BUDGET}
+              step="any"
+              placeholder="No budget set"
+              value={budgetInput}
+              onChange={(e) => {
+                setBudgetInput(e.target.value);
+                if (budgetError) setBudgetError('');
+              }}
+              disabled={budgetLoading || busyAction === 'budget'}
+              className="flex-1 h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#153E75] dark:focus:ring-blue-400 disabled:opacity-60"
+            />
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="submit"
+                disabled={budgetLoading || isBusy}
+                className="flex-1 sm:flex-none h-11 px-5 rounded-full bg-[#153E75] hover:bg-[#10305B] dark:bg-blue-500 dark:hover:bg-blue-400 text-white dark:text-slate-950 text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {busyAction === 'budget' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{busyAction === 'budget' ? 'Saving...' : 'Save'}</span>
+              </button>
+              {(monthlyBudget > 0 || budgetInput.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={handleClearBudget}
+                  disabled={budgetLoading || isBusy}
+                  className="h-11 px-4 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          {budgetError && (
+            <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400 mt-2">
+              {budgetError}
+            </p>
+          )}
+        </form>
       </section>
 
       {/* Install App (shown when installable or on iOS outside standalone) */}
