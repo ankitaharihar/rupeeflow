@@ -147,6 +147,9 @@ The app opens at `http://localhost:3000`. To use your own Firebase project, repl
 - [ ] Google Play Store release
  
 ---
+📧 Support and privacy questions: [rupee.flowwapp@gmail.com](mailto:rupee.flowwapp@gmail.com) · [Privacy Policy](https://rupeeflow-ani.ai.studio/privacy) · [Delete account](https://rupeeflow-ani.ai.studio/delete-account)
+
+---
  
 💬 Feedback and feature ideas are welcome: open an [issue](https://github.com/ankitaharihar/rupeeflow/issues).
  
