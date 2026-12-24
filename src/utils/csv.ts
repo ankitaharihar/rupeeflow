@@ -1,4 +1,4 @@
-import { CATEGORIES, type Expense, type ExpenseCategory } from '../types/expense';
+import { CATEGORIES, CATEGORY_META, type Expense, type ExpenseCategory } from '../types/expense';
 
 function escapeCsvCell(value: string): string {
   const needsQuotes = /[",\n\r]/.test(value);
@@ -67,7 +67,12 @@ function parseCsvLine(line: string): string[] {
 }
 
 function normalizeCategory(raw: string): ExpenseCategory {
-  const match = CATEGORIES.find((c) => c.toLowerCase() === raw.trim().toLowerCase());
+  const normalized = raw.trim().toLowerCase();
+  const match = CATEGORIES.find(
+    (c) =>
+      c.toLowerCase() === normalized ||
+      CATEGORY_META[c].label.toLowerCase() === normalized
+  );
   return match ?? 'Other';
 }
 

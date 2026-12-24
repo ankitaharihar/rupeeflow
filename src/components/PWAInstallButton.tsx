@@ -33,7 +33,7 @@ export function PWAInstallButton({ variant = 'settings' }: PWAInstallButtonProps
           type="button"
           onClick={handleClick}
           aria-label="Install RupeeFlow app"
-          className="h-9 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="h-9 px-3 rounded-lg bg-[var(--rf-primary-soft)] hover:bg-[var(--rf-border)] text-[var(--rf-primary-text)] text-xs font-medium flex items-center gap-1.5 rf-press cursor-pointer whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Install</span>
@@ -48,26 +48,26 @@ export function PWAInstallButton({ variant = 'settings' }: PWAInstallButtonProps
 
   return (
     <>
-      <section className="rounded-2xl bg-white dark:bg-[#151D30] shadow-sm border border-slate-200/70 dark:border-slate-800 overflow-hidden">
+      <section className="rf-card overflow-hidden">
         <button
           type="button"
           onClick={handleClick}
-          className="w-full px-5 py-4 min-h-[68px] flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+          className="w-full px-5 py-4 min-h-[68px] flex items-center gap-3.5 text-left hover:bg-[var(--rf-raised)]/65 rf-press cursor-pointer"
         >
-          <div className="w-10 h-10 rounded-full bg-[#E8F0FE] dark:bg-blue-950/60 text-[#153E75] dark:text-blue-300 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-full bg-[var(--rf-primary-soft)] text-[var(--rf-primary-text)] flex items-center justify-center shrink-0">
             <Smartphone className="w-5 h-5" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <p className="text-sm font-medium text-[var(--rf-text)]">
               {isInstallable ? 'Install RupeeFlow on your device' : 'Add RupeeFlow to Home Screen'}
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-[var(--rf-muted)] mt-0.5">
               {isInstallable
                 ? 'Opens full-screen like a native app and works offline'
                 : 'Tap for quick Safari instructions'}
             </p>
           </div>
-          <span className="h-9 px-3.5 rounded-full bg-[#153E75] text-white text-xs font-semibold flex items-center shrink-0">
+          <span className="h-9 px-4 rounded-full rf-btn-primary text-xs font-medium flex items-center shrink-0">
             Install
           </span>
         </button>
@@ -83,7 +83,7 @@ export function PWAInstallButton({ variant = 'settings' }: PWAInstallButtonProps
 function IOSInstallModal({ onClose }: { onClose: () => void }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 animate-backdrop-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -91,7 +91,7 @@ function IOSInstallModal({ onClose }: { onClose: () => void }) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#151D30] p-6 shadow-2xl text-slate-900 dark:text-slate-100 animate-modal-fade"
+        className="w-full max-w-sm rounded-[20px] dark:rounded-[24px] bg-[var(--rf-surface)] border border-[var(--rf-card-border)] p-6 shadow-2xl text-[var(--rf-text)] animate-modal-fade"
       >
         <div className="flex items-start justify-between gap-3">
           <h3 className="text-lg font-semibold">Add to Home Screen</h3>
@@ -99,26 +99,26 @@ function IOSInstallModal({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-9 h-9 -mt-1 -mr-1 flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 -mt-1 -mr-1 flex items-center justify-center rounded-full text-[var(--rf-muted)] hover:bg-[var(--rf-raised)] rf-press cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <ol className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-300 list-decimal list-inside">
+        <ol className="mt-3 space-y-2 text-sm text-[var(--rf-muted)] list-decimal list-inside">
           <li>
-            Tap the <strong className="text-slate-900 dark:text-white">Share</strong> button in Safari.
+            Tap the <strong className="text-[var(--rf-text)]">Share</strong> button in Safari.
           </li>
           <li>
-            Scroll down and tap <strong className="text-slate-900 dark:text-white">Add to Home Screen</strong>.
+            Scroll down and tap <strong className="text-[var(--rf-text)]">Add to Home Screen</strong>.
           </li>
           <li>
-            Tap <strong className="text-slate-900 dark:text-white">Add</strong> to open RupeeFlow full-screen.
+            Tap <strong className="text-[var(--rf-text)]">Add</strong> to open RupeeFlow full-screen.
           </li>
         </ol>
         <button
           type="button"
           onClick={onClose}
-          className="mt-5 w-full h-11 rounded-full bg-[#153E75] text-white text-sm font-semibold cursor-pointer"
+          className="mt-5 w-full h-12 rounded-full rf-btn-primary text-sm font-medium rf-press cursor-pointer"
         >
           Got it
         </button>

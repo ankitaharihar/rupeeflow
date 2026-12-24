@@ -296,6 +296,54 @@ export async function fetchAllExpenses(userId: string): Promise<Expense[]> {
   }
 }
 
+/**
+ * One-time paginated read for a bounded date window [startISO, endISO].
+ * Used for the optional "Last week" summary card on the Today tab so the live
+ * listener remains scoped strictly to today + yesterday.
+ */
+export async function fetchExpensesInRange(
+  userId: string,
+  startISO: string,
+  endISO: string
+): Promise<Expense[]> {
+  const path = getExpensesPath(userId);
+  const all: Expense[] = [];
+  let cursor: ExpenseCursor = null;
+
+  try {
+    while (true) {
+      const pageQuery: Query<DocumentData> = cursor
+        ? query(
+            collection(db, path),
+            where('date', '>=', startISO),
+            where('date', '<=', endISO),
+            orderBy('date', 'desc'),
+            startAfter(cursor),
+            limit(FULL_FETCH_PAGE_SIZE)
+          )
+        : query(
+            collection(db, path),
+            where('date', '>=', startISO),
+            where('date', '<=', endISO),
+            orderBy('date', 'desc'),
+            limit(FULL_FETCH_PAGE_SIZE)
+          );
+
+      const snapshot: QuerySnapshot<DocumentData> = await getDocs(pageQuery);
+      for (const snapDoc of snapshot.docs) {
+        const mapped = mapSnapshotDoc(snapDoc.id, snapDoc.data() as Record<string, unknown>);
+        if (mapped) all.push(mapped);
+      }
+
+      if (snapshot.docs.length < FULL_FETCH_PAGE_SIZE) break;
+      cursor = snapshot.docs[snapshot.docs.length - 1];
+    }
+    return all;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function addExpense(userId: string, input: ExpenseInput): Promise<string> {
   const path = getExpensesPath(userId);
   const sanitized = sanitizeExpenseInput(input);

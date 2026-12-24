@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="112" fill="#153E75"/>
+  <rect width="512" height="512" rx="112" fill="#7550C8"/>
   <!-- Crisp geometric ₹ glyph (Indian Rupee) -->
   <g fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
     <line x1="168" y1="142" x2="344" y2="142"/>

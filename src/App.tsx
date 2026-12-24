@@ -4,10 +4,19 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  deleteUser,
+  getAdditionalUserInfo,
+  getRedirectResult,
+  onAuthStateChanged,
+  reauthenticateWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -16,8 +25,7 @@ import {
   RefreshCw,
   Settings,
   Sun,
-  TrendingDown,
-  TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   CATEGORIES,
@@ -27,13 +35,19 @@ import {
   type PeriodTab,
   type ThemeMode,
 } from './types/expense';
-import { loadThemeMode, saveThemeMode } from './data/storage';
-import { auth, getUserFriendlyFirestoreError } from './firebase';
+import {
+  loadDismissedLastWeek,
+  loadThemeMode,
+  saveDismissedLastWeek,
+  saveThemeMode,
+} from './data/storage';
+import { auth, getUserFriendlyFirestoreError, googleProvider } from './firebase';
 import {
   addExpense,
   batchClearExpenses,
   batchImportExpenses,
   deleteExpense,
+  fetchExpensesInRange,
   fetchMoreExpensesInRange,
   getTotalSpentInRange,
   hasAnyExpense,
@@ -42,7 +56,11 @@ import {
   updateExpense,
   type ExpenseCursor,
 } from './services/expenses';
-import { updateMonthlyBudget, upsertUserProfile } from './services/userProfile';
+import {
+  deleteUserProfile,
+  updateMonthlyBudget,
+  upsertUserProfile,
+} from './services/userProfile';
 import {
   addDays,
   formatDayGroupLabel,
@@ -51,6 +69,7 @@ import {
   getMonthShortName,
   getPeriodRange,
   getTodayISO,
+  startOfWeek,
   toISODate,
 } from './utils/dates';
 import { formatINR } from './utils/format';
@@ -59,11 +78,13 @@ import { CategoryBreakdown, type CategoryTotal } from './components/CategoryBrea
 import { SwipeableExpenseRow } from './components/SwipeableExpenseRow';
 import { ExpenseFormSheet } from './components/ExpenseFormSheet';
 import { SettingsScreen } from './components/SettingsScreen';
-import { SignInScreen } from './components/SignInScreen';
+import { SignInScreen, sendWelcomeEmailForNewUser } from './components/SignInScreen';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { Snackbar } from './components/Snackbar';
-import { KotlinCodeModal } from './components/KotlinCodeModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { RupeeFlowLogo, LoadingScreen } from './components/RupeeFlowLogo';
+import { useCountUp } from './hooks/useCountUp';
 
 const PERIOD_TABS: PeriodTab[] = ['Today', 'Week', 'Month', 'Year'];
 
@@ -78,9 +99,12 @@ interface SnackbarState {
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
+  const [signedOutStep, setSignedOutStep] = useState<'welcome' | 'signin'>('welcome');
 
   const [view, setView] = useState<'reports' | 'settings'>('reports');
-  const [period, setPeriod] = useState<PeriodTab>('Month');
+  const [period, setPeriod] = useState<PeriodTab>('Today');
+  const [tabDir, setTabDir] = useState<'none' | 'left' | 'right'>('none');
   const [offset, setOffset] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<ExpenseCategory | null>(null);
 
@@ -98,6 +122,11 @@ export default function App() {
   const [loadingExpenses, setLoadingExpenses] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
+  const [dismissedLastWeekISO, setDismissedLastWeekISO] = useState<string | null>(() =>
+    loadDismissedLastWeek()
+  );
+  const [lastWeekWindowExpenses, setLastWeekWindowExpenses] = useState<Expense[]>([]);
+  const [lastWeekRefreshKey, setLastWeekRefreshKey] = useState(0);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [systemDark, setSystemDark] = useState<boolean>(() =>
@@ -121,11 +150,16 @@ export default function App() {
     }
     return null;
   });
-  const [showAndroidCode, setShowAndroidCode] = useState(false);
+  const pendingOpenSettingsRef = useRef(false);
+  const checkedOpenSettingsRef = useRef(false);
 
   const [snackbar, setSnackbar] = useState<SnackbarState | null>(null);
+  const [snackbarClosing, setSnackbarClosing] = useState(false);
+  const [budgetBarReady, setBudgetBarReady] = useState(false);
   const snackbarTimerRef = useRef<number | null>(null);
+  const snackbarExitTimerRef = useRef<number | null>(null);
   const syncedProfileUidRef = useRef<string | null>(null);
+  const accountDeletedRef = useRef(false);
 
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark);
 
@@ -134,6 +168,27 @@ export default function App() {
   const prevRange = useMemo(() => getPeriodRange(period, offset - 1), [period, offset]);
   const queryStartISO = prevRange.startISO;
   const queryEndISO = range.endISO;
+
+  // Previous full week (Mon–Sun) and the week before it, anchored to today's week
+  const todayISOKey = getTodayISO();
+  const lastWeekRanges = useMemo(() => {
+    const today = new Date();
+    const currentWeekMonday = startOfWeek(today);
+    const lastWeekStart = addDays(currentWeekMonday, -7);
+    const lastWeekEnd = addDays(currentWeekMonday, -1);
+    const weekBeforeStart = addDays(currentWeekMonday, -14);
+    const weekBeforeEnd = addDays(currentWeekMonday, -8);
+    return {
+      currentWeekMondayISO: toISODate(currentWeekMonday),
+      lastWeekStartISO: toISODate(lastWeekStart),
+      lastWeekEndISO: toISODate(lastWeekEnd),
+      weekBeforeStartISO: toISODate(weekBeforeStart),
+      weekBeforeEndISO: toISODate(weekBeforeEnd),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayISOKey]);
+  const isLastWeekDismissed =
+    dismissedLastWeekISO === lastWeekRanges.currentWeekMondayISO;
 
   // Merge live page 1 with any cursor-paginated older pages (live wins by id)
   const expenses = useMemo(() => {
@@ -153,12 +208,17 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#0B0B0D' : '#7550C8');
+    }
     saveThemeMode(themeMode);
   }, [isDark, themeMode]);
 
   useEffect(() => {
     return () => {
       if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
+      if (snackbarExitTimerRef.current) window.clearTimeout(snackbarExitTimerRef.current);
     };
   }, []);
 
@@ -168,6 +228,9 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
+        if (accountDeletedRef.current) {
+          setAccountDeleted(true);
+        }
         syncedProfileUidRef.current = null;
         setMonthlyBudget(0);
         setBudgetLoading(false);
@@ -178,13 +241,18 @@ export default function App() {
         setAccountHasExpenses(null);
         setLoadingExpenses(false);
         setLoadError('');
+        setLastWeekWindowExpenses([]);
         setSelectedCategory(null);
         setSheetOpen(false);
         setEditingExpense(null);
         setView('reports');
+        setSignedOutStep('welcome');
         setSnackbar(null);
         return;
       }
+
+      accountDeletedRef.current = false;
+      setAccountDeleted(false);
 
       if (syncedProfileUidRef.current !== nextUser.uid) {
         const activeUid = nextUser.uid;
@@ -206,6 +274,19 @@ export default function App() {
       }
     });
     return unsubscribe;
+  }, []);
+
+  // Handle Google sign-in redirect result for new-user welcome email (fire-and-forget)
+  useEffect(() => {
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (result && getAdditionalUserInfo(result)?.isNewUser) {
+          sendWelcomeEmailForNewUser(result.user);
+        }
+      })
+      .catch(() => {
+        // Never surface redirect welcome-email errors
+      });
   }, []);
 
   // Period-scoped live Firestore listener (reads only current + previous period)
@@ -262,6 +343,46 @@ export default function App() {
     };
   }, [authReady, uid, queryStartISO, queryEndISO, retryKey]);
 
+  // One-time read of previous two full weeks (Mon–Sun) for the Today "Last week" card
+  useEffect(() => {
+    if (
+      !authReady ||
+      !uid ||
+      view !== 'reports' ||
+      period !== 'Today' ||
+      offset !== 0 ||
+      isLastWeekDismissed
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void fetchExpensesInRange(
+      uid,
+      lastWeekRanges.weekBeforeStartISO,
+      lastWeekRanges.lastWeekEndISO
+    )
+      .then((items) => {
+        if (!cancelled) setLastWeekWindowExpenses(items);
+      })
+      .catch(() => {
+        if (!cancelled) setLastWeekWindowExpenses([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    uid,
+    view,
+    period,
+    offset,
+    isLastWeekDismissed,
+    lastWeekRanges.weekBeforeStartISO,
+    lastWeekRanges.lastWeekEndISO,
+    lastWeekRefreshKey,
+    retryKey,
+  ]);
+
   // Auto-open Add Expense SMS parser when text arrives via PWA share_target
   useEffect(() => {
     if (!authReady || !uid || loadingExpenses || !pendingSharedSms) return;
@@ -270,13 +391,53 @@ export default function App() {
     setSheetOpen(true);
   }, [authReady, uid, loadingExpenses, pendingSharedSms]);
 
+  // Read ?open=settings once on first load and immediately clear it from the URL
+  useEffect(() => {
+    if (checkedOpenSettingsRef.current || typeof window === 'undefined') return;
+    checkedOpenSettingsRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('open') === 'settings') {
+      pendingOpenSettingsRef.current = true;
+      params.delete('open');
+      const query = params.toString();
+      const nextUrl = `${window.location.pathname || '/'}${query ? `?${query}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
+
+  // Open Settings after sign-in only if the initial URL had ?open=settings
+  useEffect(() => {
+    if (!authReady || !uid || !pendingOpenSettingsRef.current) return;
+    pendingOpenSettingsRef.current = false;
+    setView('settings');
+  }, [authReady, uid]);
+
+  const hideSnackbarSmooth = (expectedId?: number) => {
+    if (snackbarExitTimerRef.current) window.clearTimeout(snackbarExitTimerRef.current);
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      setSnackbarClosing(false);
+      setSnackbar((curr) => (expectedId === undefined || curr?.id === expectedId ? null : curr));
+      return;
+    }
+    setSnackbarClosing(true);
+    snackbarExitTimerRef.current = window.setTimeout(() => {
+      setSnackbar((curr) => (expectedId === undefined || curr?.id === expectedId ? null : curr));
+      setSnackbarClosing(false);
+    }, 180);
+  };
+
   const showSnackbar = (
     message: string,
     undoExpense?: Expense,
     variant: 'default' | 'warning' = 'default'
   ) => {
     if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
+    if (snackbarExitTimerRef.current) window.clearTimeout(snackbarExitTimerRef.current);
     const id = Date.now();
+    setSnackbarClosing(false);
     setSnackbar({
       id,
       message,
@@ -285,13 +446,13 @@ export default function App() {
       variant,
     });
     snackbarTimerRef.current = window.setTimeout(() => {
-      setSnackbar((curr) => (curr?.id === id ? null : curr));
+      hideSnackbarSmooth(id);
     }, undoExpense || variant === 'warning' ? 5500 : 3200);
   };
 
   const dismissSnackbar = () => {
     if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
-    setSnackbar(null);
+    hideSnackbarSmooth();
   };
 
   const openAddExpense = () => {
@@ -423,10 +584,10 @@ export default function App() {
           if (projected > monthlyBudget) {
             showOverBudgetWarning(projected);
           } else {
-            showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+            showSnackbar(`Added ${formatINR(data.amount)} to ${CATEGORY_META[data.category].label}`);
           }
         } else {
-          showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+          showSnackbar(`Added ${formatINR(data.amount)} to ${CATEGORY_META[data.category].label}`);
           void getTotalSpentInRange(uid, currentMonthRange.startISO, currentMonthRange.endISO)
             .then((monthTotal) => {
               if (monthTotal > monthlyBudget) showOverBudgetWarning(monthTotal);
@@ -434,7 +595,23 @@ export default function App() {
             .catch(() => {});
         }
       } else {
-        showSnackbar(`Added ${formatINR(data.amount)} to ${data.category}`);
+        showSnackbar(`Added ${formatINR(data.amount)} to ${CATEGORY_META[data.category].label}`);
+      }
+    }
+
+    if (
+      data.date >= lastWeekRanges.weekBeforeStartISO &&
+      data.date <= lastWeekRanges.lastWeekEndISO
+    ) {
+      setLastWeekRefreshKey((k) => k + 1);
+    } else if (data.id) {
+      const existing = expenses.find((item) => item.id === data.id);
+      if (
+        existing &&
+        existing.date >= lastWeekRanges.weekBeforeStartISO &&
+        existing.date <= lastWeekRanges.lastWeekEndISO
+      ) {
+        setLastWeekRefreshKey((k) => k + 1);
       }
     }
   };
@@ -444,6 +621,12 @@ export default function App() {
     try {
       await deleteExpense(uid, target.id);
       setExtraExpenses((prev) => prev.filter((item) => item.id !== target.id));
+      if (
+        target.date >= lastWeekRanges.weekBeforeStartISO &&
+        target.date <= lastWeekRanges.lastWeekEndISO
+      ) {
+        setLastWeekRefreshKey((k) => k + 1);
+      }
       showSnackbar('Expense deleted', target);
     } catch (err) {
       showSnackbar(
@@ -460,6 +643,12 @@ export default function App() {
     try {
       await restoreExpense(uid, restored);
       setAccountHasExpenses(true);
+      if (
+        restored.date >= lastWeekRanges.weekBeforeStartISO &&
+        restored.date <= lastWeekRanges.lastWeekEndISO
+      ) {
+        setLastWeekRefreshKey((k) => k + 1);
+      }
       showSnackbar('Expense restored');
     } catch (err) {
       showSnackbar(
@@ -478,6 +667,7 @@ export default function App() {
     if (addedCount > 0) setAccountHasExpenses(true);
     else if (mode === 'replace') setAccountHasExpenses(false);
     setExtraExpenses([]);
+    setLastWeekRefreshKey((k) => k + 1);
     const suffix = skipped > 0 ? ` (${skipped} skipped)` : '';
     showSnackbar(`Imported ${addedCount} ${addedCount === 1 ? 'expense' : 'expenses'}${suffix}`);
     setView('reports');
@@ -487,6 +677,7 @@ export default function App() {
     if (!uid) throw new Error('Please sign in to clear expenses.');
     await batchClearExpenses(uid);
     setExtraExpenses([]);
+    setLastWeekWindowExpenses([]);
     setHasMoreExpenses(false);
     setLastDoc(null);
     setAccountHasExpenses(false);
@@ -496,6 +687,83 @@ export default function App() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+  };
+
+  const handleDeleteAccount = async (onProgress: (label: string) => void) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !uid || currentUser.uid !== uid) {
+      throw new Error('Please sign in again before deleting your account.');
+    }
+
+    const formatDeleteError = (err: unknown): Error => {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return new Error('Google verification was cancelled. Nothing was deleted.');
+      }
+      if (code === 'auth/popup-blocked') {
+        return new Error('Verification popup was blocked. Please allow popups and try again.');
+      }
+      if (code === 'auth/network-request-failed') {
+        return new Error('Network error. Check your connection and try again.');
+      }
+      if (code === 'auth/user-mismatch') {
+        return new Error('Please verify using the same Google account you are signed in with.');
+      }
+      if (code === 'auth/requires-recent-login') {
+        return new Error('Please verify with Google again and retry deleting your account.');
+      }
+      const message = getUserFriendlyFirestoreError(
+        err,
+        'Could not delete your account right now. Please try again.'
+      );
+      return new Error(message);
+    };
+
+    try {
+      // Step 1: Re-authenticate with Google so a stolen session cannot delete the account
+      onProgress('Confirming your Google account...');
+      const credential = await reauthenticateWithPopup(currentUser, googleProvider);
+      if (credential.user.uid !== uid) {
+        throw new Error('Please verify using the same Google account you are signed in with.');
+      }
+
+      // Step 2: Delete all expense documents in batches of up to 400
+      onProgress('Deleting your expenses...');
+      await batchClearExpenses(uid);
+
+      // Step 3: Delete the user profile document (including monthly budget)
+      onProgress('Deleting your profile and budget...');
+      await deleteUserProfile(uid);
+
+      // Step 4: Delete the Firebase Auth user only after all Firestore data is deleted
+      onProgress('Deleting your account...');
+      accountDeletedRef.current = true;
+      try {
+        await deleteUser(currentUser);
+      } catch (authErr) {
+        accountDeletedRef.current = false;
+        throw authErr;
+      }
+
+      setAccountDeleted(true);
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
+      }
+    } catch (err) {
+      if (err instanceof Error && !('code' in err)) {
+        // Re-throw already friendly validation messages verbatim
+        if (
+          err.message.includes('same Google account') ||
+          err.message.includes('sign in again')
+        ) {
+          throw err;
+        }
+      }
+      throw formatDeleteError(err);
+    }
   };
 
   const currentExpenses = useMemo(
@@ -513,16 +781,43 @@ export default function App() {
     [currentExpenses]
   );
 
+  const animatedTotal = useCountUp(totalAmount, 400);
+
   const prevTotalAmount = useMemo(
     () => prevExpenses.reduce((sum, e) => sum + e.amount, 0),
     [prevExpenses]
   );
 
+  const showBudgetCard =
+    view === 'reports' &&
+    !loadingExpenses &&
+    !loadError &&
+    period === 'Month' &&
+    offset === 0 &&
+    monthlyBudget > 0;
+
+  useEffect(() => {
+    if (!showBudgetCard) {
+      setBudgetBarReady(false);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      setBudgetBarReady(true);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [showBudgetCard]);
+
   const elapsedDays = getElapsedDaysForAverage(range, period, offset);
   const dailyAverage = elapsedDays > 0 ? totalAmount / elapsedDays : 0;
 
-  const percentChange =
-    prevTotalAmount > 0 ? ((totalAmount - prevTotalAmount) / prevTotalAmount) * 100 : null;
+  const amountDiff =
+    prevTotalAmount > 0 ? totalAmount - prevTotalAmount : null;
+  const prevPeriodName =
+    period === 'Today'
+      ? offset === 0
+        ? 'yesterday'
+        : 'the previous day'
+      : range.previousLabel.replace(/^vs\s+/, '');
 
   // Category breakdown sorted descending
   const categoryBreakdown = useMemo<CategoryTotal[]>(() => {
@@ -545,14 +840,61 @@ export default function App() {
       .sort((a, b) => b.amount - a.amount);
   }, [currentExpenses, totalAmount]);
 
+  // Previous full week (Mon–Sun) summary for the Today tab card
+  const lastWeekSummary = useMemo(() => {
+    const lastWeekItems = lastWeekWindowExpenses.filter(
+      (e) =>
+        e.date >= lastWeekRanges.lastWeekStartISO &&
+        e.date <= lastWeekRanges.lastWeekEndISO
+    );
+    if (lastWeekItems.length === 0) return null;
+
+    const total = lastWeekItems.reduce((sum, e) => sum + e.amount, 0);
+    if (total <= 0) return null;
+
+    const weekBeforeTotal = lastWeekWindowExpenses
+      .filter(
+        (e) =>
+          e.date >= lastWeekRanges.weekBeforeStartISO &&
+          e.date <= lastWeekRanges.weekBeforeEndISO
+      )
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const catTotals = new Map<ExpenseCategory, number>();
+    for (const e of lastWeekItems) {
+      catTotals.set(e.category, (catTotals.get(e.category) ?? 0) + e.amount);
+    }
+
+    let topCategory: ExpenseCategory = lastWeekItems[0].category;
+    let topAmount = 0;
+    for (const [cat, amt] of catTotals.entries()) {
+      if (amt > topAmount) {
+        topAmount = amt;
+        topCategory = cat;
+      }
+    }
+
+    return {
+      total,
+      diff: weekBeforeTotal > 0 ? total - weekBeforeTotal : null,
+      topCategoryLabel: CATEGORY_META[topCategory].label,
+      topAmount,
+    };
+  }, [lastWeekWindowExpenses, lastWeekRanges]);
+
+  const handleDismissLastWeek = () => {
+    saveDismissedLastWeek(lastWeekRanges.currentWeekMondayISO);
+    setDismissedLastWeekISO(lastWeekRanges.currentWeekMondayISO);
+  };
+
   // Bar chart series
   const chartData = useMemo<ChartDatum[]>(() => {
     const todayISO = getTodayISO();
     if (period === 'Today') {
       return categoryBreakdown.map((item) => ({
         key: item.category,
-        label: item.category.slice(0, 4),
-        fullLabel: item.category,
+        label: CATEGORY_META[item.category].label.slice(0, 4),
+        fullLabel: CATEGORY_META[item.category].label,
         value: item.amount,
         color: isDark ? CATEGORY_META[item.category].darkColor : CATEGORY_META[item.category].color,
       }));
@@ -637,106 +979,334 @@ export default function App() {
 
   // Loading auth state
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#F4F6FA] dark:bg-[#0B1120] flex flex-col items-center justify-center gap-3 px-6">
-        <div className="w-14 h-14 rounded-2xl bg-[#153E75] text-white flex items-center justify-center text-2xl font-bold shadow-md select-none">
-          ₹
-        </div>
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
-          <Loader2 className="w-4 h-4 animate-spin text-[#153E75] dark:text-blue-300" />
-          <span>Loading RupeeFlow...</span>
-        </div>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
-  // Sign-in gate before opening app
+  // Sign-in gate before opening app (or post-deletion confirmation screen)
   if (!user) {
-    return <SignInScreen isDark={isDark} onToggleTheme={toggleQuickTheme} />;
+    if (accountDeleted) {
+      return (
+        <div className="min-h-screen rf-top-wash text-[var(--rf-text)] flex flex-col items-center justify-center px-5 py-12">
+          <section className="w-full max-w-sm rf-card px-7 py-9 text-center animate-hero-in">
+            <div className="w-12 h-12 mx-auto rounded-full bg-[var(--rf-success-soft)] text-[var(--rf-success-text)] flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <h1 className="mt-5 text-xl font-semibold tracking-tight text-[var(--rf-text)]">
+              Your account and data have been deleted
+            </h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--rf-muted)]">
+              Your RupeeFlow profile, saved expenses, and monthly budget have been permanently removed.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                accountDeletedRef.current = false;
+                setAccountDeleted(false);
+                setSignedOutStep('signin');
+              }}
+              className="mt-6 w-full h-12 rounded-full rf-btn-primary text-sm font-medium rf-press cursor-pointer"
+            >
+              Back to sign in
+            </button>
+          </section>
+        </div>
+      );
+    }
+    if (signedOutStep === 'welcome') {
+      return (
+        <WelcomeScreen
+          isDark={isDark}
+          onToggleTheme={toggleQuickTheme}
+          onGetStarted={() => setSignedOutStep('signin')}
+        />
+      );
+    }
+    return (
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setSignedOutStep('welcome')}
+          aria-label="Back to welcome screen"
+          className="fixed top-[max(0.875rem,env(safe-area-inset-top))] left-4 z-10 h-10 px-3 rounded-full text-sm font-medium text-[var(--rf-muted)] hover:text-[var(--rf-text)] hover:bg-[var(--rf-surface)] flex items-center gap-1.5 rf-press cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back</span>
+        </button>
+        <SignInScreen isDark={isDark} onToggleTheme={toggleQuickTheme} />
+      </div>
+    );
   }
 
   const showFirstTimeEmptyState =
     expenses.length === 0 && accountHasExpenses === false && offset === 0;
 
+  const heroLabel =
+    period === 'Today'
+      ? "Today's spend"
+      : period === 'Week'
+      ? "This week's spend"
+      : period === 'Month'
+      ? "This month's spend"
+      : "This year's spend";
+
   return (
-    <div className="min-h-screen bg-[#F4F6FA] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      {/* Material Design 3 Deep Blue Top App Bar */}
-      <header className="sticky top-0 z-30 bg-[#153E75] dark:bg-[#0F2C56] text-white shadow-md pt-[env(safe-area-inset-top)]">
-        <OfflineIndicator />
-        <div className="max-w-6xl mx-auto px-2 sm:px-4 h-14 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 min-w-0">
-            {view === 'settings' && (
-              <button
-                type="button"
-                onClick={() => setView('reports')}
-                aria-label="Back to reports"
-                className="w-11 h-11 flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-            <h1 className="text-lg font-bold tracking-tight pl-2 whitespace-nowrap truncate">
-              {view === 'settings' ? 'Settings' : 'RupeeFlow'}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-0.5 shrink-0">
-            {view === 'reports' && <PWAInstallButton variant="compact" />}
-            <button
-              type="button"
-              onClick={toggleQuickTheme}
-              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="w-11 h-11 flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
-            >
-              {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
-            {view === 'reports' && (
-              <button
-                type="button"
-                onClick={() => setView('settings')}
-                aria-label="Open settings"
-                className="w-11 h-11 flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
-              >
-                <Settings className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Period Tabs: Today, Week, Month, Year */}
-        {view === 'reports' && (
-          <nav
-            aria-label="Report period"
-            className="max-w-6xl mx-auto grid grid-cols-4 px-2 sm:px-4"
-          >
-            {PERIOD_TABS.map((tab) => {
-              const active = period === tab;
-              return (
+    <div className="min-h-screen bg-[var(--rf-bg)] text-[var(--rf-text)] animate-app-fade transition-colors duration-200">
+      {/* Top container enclosing Header, Tabs & Hero */}
+      <div className={view === 'reports' ? 'rf-top-wash' : 'bg-[var(--rf-bg)]'}>
+        {/* Top App Bar */}
+        <header className="bg-[var(--rf-header-bg)] text-[var(--rf-header-ink)] pt-[env(safe-area-inset-top)] transition-colors duration-200">
+          <OfflineIndicator />
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {view === 'settings' ? (
                 <button
-                  key={tab}
                   type="button"
-                  onClick={() => {
-                    setPeriod(tab);
-                    setOffset(0);
-                    setSelectedCategory(null);
-                  }}
-                  className={`relative h-11 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active ? 'text-white' : 'text-blue-200/80 hover:text-white'
-                  }`}
+                  onClick={() => setView('reports')}
+                  aria-label="Back to reports"
+                  className="w-10 h-10 flex items-center justify-center rounded-full rf-icon-btn text-[var(--rf-text)] rf-press cursor-pointer shrink-0"
                 >
-                  {tab}
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-0 left-1/4 right-1/4 h-[3px] rounded-t-full bg-white"
-                    />
-                  )}
+                  <ArrowLeft className="w-5 h-5" />
                 </button>
-              );
-            })}
-          </nav>
+              ) : (
+                <RupeeFlowLogo size={32} className="ring-1 ring-white/45 rounded-[8px] dark:ring-0" />
+              )}
+              <h1 className="text-lg font-semibold tracking-tight whitespace-nowrap truncate text-[var(--rf-header-ink)]">
+                {view === 'settings' ? 'Settings' : 'RupeeFlow'}
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {view === 'reports' && <PWAInstallButton variant="compact" />}
+              <button
+                type="button"
+                onClick={toggleQuickTheme}
+                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="w-10 h-10 flex items-center justify-center rounded-full rf-icon-btn text-[var(--rf-text)] rf-press cursor-pointer"
+              >
+                {isDark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+              </button>
+              {view === 'reports' && (
+                <button
+                  type="button"
+                  onClick={() => setView('settings')}
+                  aria-label="Open settings"
+                  className="w-10 h-10 flex items-center justify-center rounded-full rf-icon-btn text-[var(--rf-text)] rf-press cursor-pointer"
+                >
+                  <Settings className="w-[18px] h-[18px]" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Pill-shaped Period Tabs: Today, Week, Month, Year */}
+          {view === 'reports' && (
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-1 pb-2">
+              <nav
+                aria-label="Report period"
+                className="rf-segment rounded-full p-1 grid grid-cols-4 max-w-md mx-auto"
+              >
+                {PERIOD_TABS.map((tab) => {
+                  const active = period === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        if (tab === period) return;
+                        const prevIdx = PERIOD_TABS.indexOf(period);
+                        const nextIdx = PERIOD_TABS.indexOf(tab);
+                        setTabDir(nextIdx > prevIdx ? 'right' : 'left');
+                        setPeriod(tab);
+                        setOffset(0);
+                        setSelectedCategory(null);
+                      }}
+                      className={`h-9 rounded-full text-[13px] font-medium rf-press cursor-pointer whitespace-nowrap transition-all duration-200 ease-out ${
+                        active
+                          ? 'bg-[var(--rf-primary-pill)] text-[var(--rf-primary-ink)] font-semibold shadow-sm'
+                          : 'text-[var(--rf-muted)] hover:text-[var(--rf-text)]'
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          )}
+        </header>
+
+        {/* Centered Period Selector + Compact Hero */}
+        {view === 'reports' && !loadingExpenses && !loadError && !showFirstTimeEmptyState && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 pb-3">
+            {/* Period Prev / Next Switcher */}
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setTabDir('left');
+                  setOffset((o) => o - 1);
+                  setSelectedCategory(null);
+                }}
+                aria-label="Previous period"
+                className="w-9 h-9 flex items-center justify-center rounded-full rf-icon-btn text-[var(--rf-text)] rf-press cursor-pointer shrink-0"
+              >
+                <ChevronLeft className="w-[18px] h-[18px]" />
+              </button>
+
+              <div className="flex items-center justify-center gap-2 min-w-[140px]">
+                <span className="text-[15px] font-semibold text-[var(--rf-text)] truncate">
+                  {range.label}
+                </span>
+                {offset !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabDir('right');
+                      setOffset(0);
+                    }}
+                    className="text-xs font-medium text-[var(--rf-primary-text)] hover:underline cursor-pointer whitespace-nowrap shrink-0 rf-press"
+                  >
+                    Current
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTabDir('right');
+                  setOffset((o) => Math.min(0, o + 1));
+                  setSelectedCategory(null);
+                }}
+                disabled={offset >= 0}
+                aria-label="Next period"
+                className="w-9 h-9 flex items-center justify-center rounded-full rf-icon-btn text-[var(--rf-text)] disabled:opacity-35 disabled:cursor-not-allowed rf-press cursor-pointer shrink-0"
+              >
+                <ChevronRight className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+
+            {/* Optional Last week summary card (Today tab, current week only) */}
+            {period === 'Today' &&
+              offset === 0 &&
+              !isLastWeekDismissed &&
+              lastWeekSummary && (
+                <section
+                  aria-label="Last week summary"
+                  className="rf-card mt-3 px-3.5 py-3 animate-hero-in flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[var(--rf-text)] tabular-nums">
+                      Last week you spent {formatINR(lastWeekSummary.total)}
+                    </p>
+                    {lastWeekSummary.diff !== null &&
+                      Math.abs(lastWeekSummary.diff) >= 0.01 && (
+                        <p
+                          className={`mt-0.5 text-xs font-medium tabular-nums ${
+                            lastWeekSummary.diff > 0
+                              ? 'text-[var(--rf-danger-text)]'
+                              : 'text-[var(--rf-success-text)]'
+                          }`}
+                        >
+                          {lastWeekSummary.diff > 0
+                            ? `▲ ${formatINR(lastWeekSummary.diff)} more than the week before`
+                            : `▼ ${formatINR(Math.abs(lastWeekSummary.diff))} less than the week before`}
+                        </p>
+                      )}
+                    <p className="mt-0.5 text-xs text-[var(--rf-muted)] tabular-nums">
+                      Most on {lastWeekSummary.topCategoryLabel} ({formatINR(lastWeekSummary.topAmount)})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDismissLastWeek}
+                    aria-label="Dismiss last week summary"
+                    className="w-7 h-7 -mr-1 -mt-0.5 flex items-center justify-center rounded-full text-[var(--rf-muted)] hover:bg-[var(--rf-raised)] hover:text-[var(--rf-text)] rf-press cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </section>
+              )}
+
+            {/* Compact Centered Hero Spending Summary */}
+            <section
+              key={`hero-${period}-${offset}`}
+              aria-label="Spending summary"
+              className="py-3 text-center animate-hero-in dark:bg-[#B9A7F5] dark:text-[#17141F] dark:rounded-[24px] dark:px-5 dark:py-5 dark:mt-3"
+            >
+              <p className="text-xs font-medium text-[var(--rf-muted)] dark:text-[#2A233A]">
+                {heroLabel}
+              </p>
+              <p className="text-[40px] sm:text-[48px] leading-tight font-bold tracking-tight tabular-nums text-[var(--rf-text)] dark:text-[#17141F] mt-0.5 break-words">
+                {formatINR(animatedTotal)}
+              </p>
+
+              <p className="mt-1 text-xs text-[var(--rf-muted)] dark:text-[#2A233A] tabular-nums whitespace-nowrap">
+                <strong className="font-medium text-[var(--rf-text)] dark:text-[#17141F]">
+                  {currentExpenses.length}
+                </strong>{' '}
+                {currentExpenses.length === 1 ? 'expense' : 'expenses'}
+                {period !== 'Today' && (
+                  <>
+                    {' · '}
+                    Avg{' '}
+                    <strong className="font-medium text-[var(--rf-text)] dark:text-[#17141F]">
+                      {formatINR(dailyAverage)}
+                    </strong>{' '}
+                    / day
+                  </>
+                )}
+              </p>
+
+              {amountDiff !== null && Math.abs(amountDiff) >= 0.01 && (
+                <p className="mt-1">
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums ${
+                      amountDiff > 0
+                        ? 'text-[var(--rf-danger-text)] dark:text-[#6B1616]'
+                        : 'text-[var(--rf-success-text)] dark:text-[#0B3F22]'
+                    }`}
+                  >
+                    <span>
+                      {amountDiff > 0
+                        ? `▲ ${formatINR(amountDiff)} more than ${prevPeriodName}`
+                        : `▼ ${formatINR(Math.abs(amountDiff))} less than ${prevPeriodName}`}
+                    </span>
+                  </span>
+                </p>
+              )}
+
+              {!budgetLoading && monthlyBudget <= 0 && (
+                <p className="mt-1">
+                  <button
+                    type="button"
+                    onClick={() => setView('settings')}
+                    className="text-xs font-medium text-[var(--rf-primary-text)] dark:text-[#17141F] dark:font-semibold dark:underline hover:underline cursor-pointer rf-press"
+                  >
+                    Set a monthly budget
+                  </button>
+                </p>
+              )}
+            </section>
+          </div>
         )}
-      </header>
+
+        {/* Centered Hero Skeleton while loading */}
+        {view === 'reports' && loadingExpenses && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 pb-3 flex flex-col items-center">
+            <div className="flex items-center gap-4">
+              <div className="w-9 h-9 rounded-full skeleton-shimmer" />
+              <div className="w-32 h-4 rounded-md skeleton-shimmer" />
+              <div className="w-9 h-9 rounded-full skeleton-shimmer" />
+            </div>
+            <div className="py-3 flex flex-col items-center">
+              <div className="w-24 h-3 rounded-md skeleton-shimmer" />
+              <div className="w-44 sm:w-52 h-11 rounded-2xl skeleton-shimmer mt-1.5" />
+              <div className="w-36 h-3 rounded-md skeleton-shimmer mt-2" />
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Main Content */}
       {view === 'settings' ? (
@@ -749,39 +1319,105 @@ export default function App() {
           themeMode={themeMode}
           onChangeTheme={setThemeMode}
           onSignOut={handleSignOut}
+          onDeleteAccount={handleDeleteAccount}
           onImportExpenses={handleImportExpenses}
           onClearAll={handleClearAll}
           onNotify={(msg) => showSnackbar(msg)}
-          onOpenAndroidCode={() => setShowAndroidCode(true)}
         />
       ) : loadingExpenses ? (
-        <main className="max-w-lg mx-auto px-5 pt-12 pb-24">
-          <div className="rounded-3xl bg-white dark:bg-[#151D30] px-6 py-12 text-center shadow-sm border border-slate-200/70 dark:border-slate-800 flex flex-col items-center gap-3">
-            <Loader2 className="w-8 h-8 animate-spin text-[#153E75] dark:text-blue-300" />
-            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-              Loading your expenses...
-            </p>
+        <main
+          aria-busy="true"
+          aria-label="Loading your expenses"
+          className="max-w-6xl mx-auto px-4 sm:px-6 pt-2 pb-[max(7.5rem,calc(env(safe-area-inset-bottom)+5.5rem))]"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            <div className="lg:col-span-7 space-y-3">
+              {/* Chart skeleton */}
+              <div className="rf-card p-5 sm:p-6">
+                <div className="w-36 h-4 rounded-md skeleton-shimmer mb-5" />
+                <div className="h-44 flex items-end justify-between gap-2 px-1">
+                  <div className="flex-1 h-12 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-24 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-16 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-28 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-20 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-32 rounded-t-lg skeleton-shimmer" />
+                  <div className="flex-1 h-14 rounded-t-lg skeleton-shimmer" />
+                </div>
+              </div>
+
+              {/* Category list skeleton */}
+              <div className="rf-card p-5 sm:p-6">
+                <div className="w-28 h-4 rounded-md skeleton-shimmer mb-4" />
+                <div className="space-y-3">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="flex items-center gap-3 py-1">
+                      <div className="w-10 h-10 rounded-full skeleton-shimmer shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="flex justify-between gap-2">
+                          <div className="w-24 h-3.5 rounded-md skeleton-shimmer" />
+                          <div className="w-14 h-3.5 rounded-md skeleton-shimmer" />
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex-1 h-2 rounded-full skeleton-shimmer" />
+                          <div className="w-8 h-3 rounded-md skeleton-shimmer shrink-0" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Expense rows skeleton */}
+            <div className="lg:col-span-5 space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <div className="w-20 h-4 rounded-md skeleton-shimmer" />
+                <div className="w-28 h-3 rounded-md skeleton-shimmer" />
+              </div>
+              <div className="rf-card overflow-hidden">
+                <div className="px-4 py-2.5 bg-[var(--rf-raised)]/60 border-b border-[var(--rf-border)] flex justify-between">
+                  <div className="w-20 h-3 rounded-md skeleton-shimmer" />
+                  <div className="w-14 h-3 rounded-md skeleton-shimmer" />
+                </div>
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className={`px-4 py-3.5 flex items-center gap-3 ${
+                      i < 3 ? 'border-b border-[var(--rf-border)]' : ''
+                    }`}
+                  >
+                    <div className="w-10 h-10 rounded-full skeleton-shimmer shrink-0" />
+                    <div className="flex-1 space-y-2">
+                      <div className="w-32 h-3.5 rounded-md skeleton-shimmer" />
+                      <div className="w-20 h-3 rounded-md skeleton-shimmer" />
+                    </div>
+                    <div className="w-16 h-4 rounded-md skeleton-shimmer shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </main>
       ) : loadError ? (
-        <main className="max-w-lg mx-auto px-5 pt-10 pb-24">
+        <main className="max-w-lg mx-auto px-4 pt-8 pb-24">
           <section
             role="alert"
-            className="rounded-3xl bg-white dark:bg-[#151D30] px-6 py-10 text-center shadow-sm border border-red-200/80 dark:border-red-900/60"
+            className="rf-card px-6 py-10 text-center border border-[var(--rf-danger-border)]"
           >
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center">
-              <AlertCircle className="w-7 h-7" />
+            <div className="w-12 h-12 mx-auto rounded-full bg-[var(--rf-danger-soft)] text-[var(--rf-danger-text)] flex items-center justify-center">
+              <AlertCircle className="w-6 h-6" />
             </div>
-            <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
+            <h2 className="mt-4 text-lg font-semibold text-[var(--rf-text)]">
               Could not load expenses
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-sm mx-auto break-words">
+            <p className="mt-2 text-sm leading-relaxed text-[var(--rf-muted)] max-w-sm mx-auto break-words">
               {loadError}
             </p>
             <button
               type="button"
               onClick={() => setRetryKey((k) => k + 1)}
-              className="mt-6 h-11 px-6 rounded-full bg-[#153E75] hover:bg-[#10305B] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+              className="mt-6 h-11 px-6 rounded-full rf-btn-primary text-sm font-medium inline-flex items-center gap-2 rf-press cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Try again</span>
@@ -789,30 +1425,30 @@ export default function App() {
           </section>
         </main>
       ) : showFirstTimeEmptyState ? (
-        <main className="max-w-lg mx-auto px-5 pt-10 pb-[max(7rem,calc(env(safe-area-inset-bottom)+5rem))]">
-          <section className="rounded-3xl bg-white dark:bg-[#151D30] px-6 py-10 text-center shadow-sm border border-slate-200/70 dark:border-slate-800">
-            <div className="w-16 h-16 mx-auto rounded-2xl bg-[#E8F0FE] dark:bg-blue-950/60 text-[#153E75] dark:text-blue-300 flex items-center justify-center text-3xl font-bold select-none">
-              ₹
+        <main className="max-w-lg mx-auto px-4 pt-8 pb-[max(7.5rem,calc(env(safe-area-inset-bottom)+5.5rem))]">
+          <section className="rf-card px-6 py-10 text-center animate-hero-in">
+            <div className="flex justify-center">
+              <RupeeFlowLogo size={56} />
             </div>
-            <h2 className="mt-5 text-xl font-bold text-slate-900 dark:text-white">
+            <h2 className="mt-5 text-xl font-semibold text-[var(--rf-text)]">
               No expenses yet
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs mx-auto">
+            <p className="mt-2 text-sm leading-relaxed text-[var(--rf-muted)] max-w-xs mx-auto">
               Start tracking your daily spending in Indian Rupees. Your expenses sync securely to your Google account.
             </p>
             <div className="mt-6 flex flex-col gap-2.5 items-center">
               <button
                 type="button"
                 onClick={openAddExpense}
-                className="relative z-10 w-full max-w-[260px] h-12 rounded-full bg-[#C2185B] hover:bg-[#AD1457] active:scale-[0.98] text-white text-sm font-semibold shadow-md shadow-[#C2185B]/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                className="w-full max-w-[260px] h-12 rounded-full rf-btn-primary text-sm font-medium flex items-center justify-center gap-2 rf-press cursor-pointer"
               >
-                <Plus className="w-5 h-5" strokeWidth={2.4} />
+                <Plus className="w-5 h-5" strokeWidth={2.2} />
                 <span>Add your first expense</span>
               </button>
               <button
                 type="button"
                 onClick={() => setView('settings')}
-                className="h-11 px-4 rounded-full text-sm font-medium text-[#153E75] dark:text-blue-300 hover:bg-[#E8F0FE]/70 dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
+                className="h-11 px-5 rounded-full text-sm font-medium text-[var(--rf-primary-text)] hover:bg-[var(--rf-primary-soft)] rf-press cursor-pointer"
               >
                 Import CSV backup
               </button>
@@ -820,60 +1456,17 @@ export default function App() {
           </section>
         </main>
       ) : (
-        <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-4 pb-[max(7rem,calc(env(safe-area-inset-bottom)+5rem))]">
-          {/* Period Prev / Next Switcher */}
-          <div className="flex items-center justify-between gap-2 mb-4 bg-white dark:bg-[#151D30] rounded-2xl px-1.5 py-1 shadow-sm border border-slate-200/70 dark:border-slate-800 max-w-md lg:max-w-none mx-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setOffset((o) => o - 1);
-                setSelectedCategory(null);
-              }}
-              aria-label="Previous period"
-              className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all cursor-pointer shrink-0"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[15px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {range.label}
-              </span>
-              {offset !== 0 && (
-                <button
-                  type="button"
-                  onClick={() => setOffset(0)}
-                  className="text-xs font-semibold text-[#153E75] dark:text-blue-300 hover:underline px-1.5 py-1 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  Current
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setOffset((o) => Math.min(0, o + 1));
-                setSelectedCategory(null);
-              }}
-              disabled={offset >= 0}
-              aria-label="Next period"
-              className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 transition-all cursor-pointer shrink-0"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-1 pb-[max(7.5rem,calc(env(safe-area-inset-bottom)+5.5rem))]">
           {hasMoreExpenses && (
-            <div className="mb-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <p className="text-xs text-amber-900 dark:text-amber-200">
+            <div className="mb-3 rounded-[20px] dark:rounded-[24px] bg-[var(--rf-warning-soft)] border border-[var(--rf-warning-border)] px-4 py-3 flex items-center justify-between gap-3">
+              <p className="text-xs font-medium text-[var(--rf-warning-text)]">
                 Showing latest {expenses.length} entries for this range. Load more for complete totals.
               </p>
               <button
                 type="button"
                 onClick={handleLoadMore}
                 disabled={loadingMore}
-                className="text-xs font-semibold text-[#153E75] dark:text-blue-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                className="text-xs font-semibold text-[var(--rf-warning-text)] hover:underline whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 rf-press"
               >
                 {loadingMore ? 'Loading...' : 'Load more'}
               </button>
@@ -881,105 +1474,58 @@ export default function App() {
           )}
 
           {/* Responsive 2-column layout on desktop, single-column mobile flow */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left column: Summary + Bar Chart + Where it went */}
-            <div className="lg:col-span-7 space-y-5">
-              {/* Total Summary Card */}
-              <section
-                aria-label="Spending summary"
-                className="rounded-2xl bg-white dark:bg-[#151D30] p-6 shadow-sm border border-slate-200/70 dark:border-slate-800"
-              >
-                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-                  Total spent
-                </p>
-                <p className="text-4xl sm:text-[44px] leading-tight font-bold tracking-tight tabular-nums text-slate-900 dark:text-white mt-1">
-                  {formatINR(totalAmount)}
-                </p>
-
-                <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                  <span className="text-slate-600 dark:text-slate-300 tabular-nums">
-                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
-                      {currentExpenses.length}
-                    </strong>{' '}
-                    {currentExpenses.length === 1 ? 'expense' : 'expenses'}
-                  </span>
-
-                  <span aria-hidden="true" className="hidden sm:inline text-slate-300 dark:text-slate-700">
-                    ·
-                  </span>
-
-                  <span className="text-slate-600 dark:text-slate-300 tabular-nums">
-                    Avg{' '}
-                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
-                      {formatINR(dailyAverage)}
-                    </strong>{' '}
-                    / day
-                  </span>
-
-                  <span aria-hidden="true" className="hidden sm:inline text-slate-300 dark:text-slate-700">
-                    ·
-                  </span>
-
-                  {percentChange === null ? (
-                    <span className="text-slate-500 dark:text-slate-400">
-                      No prior period data
-                    </span>
-                  ) : (
-                    <span
-                      className={`inline-flex items-center gap-1 font-semibold tabular-nums ${
-                        percentChange > 0
-                          ? 'text-red-600 dark:text-red-400'
-                          : percentChange < 0
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {percentChange > 0 ? (
-                        <TrendingUp className="w-4 h-4 shrink-0" />
-                      ) : percentChange < 0 ? (
-                        <TrendingDown className="w-4 h-4 shrink-0" />
-                      ) : null}
-                      <span>
-                        {percentChange > 0 ? '+' : ''}
-                        {Math.abs(percentChange) >= 100
-                          ? Math.round(percentChange)
-                          : percentChange.toFixed(1)}
-                        % {range.previousLabel}
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </section>
-
-              {/* Monthly Budget Progress Card (current month only, when budget is set) */}
-              {period === 'Month' && offset === 0 && monthlyBudget > 0 && (() => {
+          <div
+            key={`${period}-${offset}`}
+            className={`grid grid-cols-1 lg:grid-cols-12 gap-3 items-start ${
+              tabDir === 'right'
+                ? 'animate-tab-right'
+                : tabDir === 'left'
+                ? 'animate-tab-left'
+                : 'animate-tab-in'
+            }`}
+          >
+            {/* Left column: Optional Monthly Budget Bar + Bar Chart + Where it went */}
+            <div className="lg:col-span-7 space-y-3">
+              {/* Simple Monthly Budget Card (current month only, when budget is set) */}
+              {showBudgetCard && (() => {
                 const rawPercent = (totalAmount / monthlyBudget) * 100;
                 const displayPercent = Math.round(rawPercent);
                 const isOver = totalAmount > monthlyBudget;
                 const isNear = !isOver && rawPercent >= 80;
-                const overBy = Math.round((totalAmount - monthlyBudget) * 100) / 100;
-                const barWidth = Math.min(100, Math.max(0, rawPercent));
-                const barClass = isOver
-                  ? 'bg-red-600 dark:bg-red-500'
+                const diffAmount = Math.round(Math.abs(monthlyBudget - totalAmount) * 100) / 100;
+                const barFraction = Math.min(1, Math.max(0, rawPercent / 100));
+                const barColorClass = isOver
+                  ? 'bg-[var(--rf-danger)]'
                   : isNear
-                  ? 'bg-orange-500 dark:bg-orange-400'
-                  : 'bg-emerald-500 dark:bg-emerald-400';
+                  ? 'bg-[var(--rf-warning)]'
+                  : 'bg-[var(--rf-budget-fill)]';
                 const statusTextClass = isOver
-                  ? 'text-red-700 dark:text-red-400'
+                  ? 'text-[var(--rf-danger-text)]'
                   : isNear
-                  ? 'text-orange-700 dark:text-orange-400'
-                  : 'text-emerald-700 dark:text-emerald-400';
+                  ? 'text-[var(--rf-warning-text)]'
+                  : 'text-[var(--rf-muted)]';
 
                 return (
                   <section
                     aria-label="Monthly budget progress"
-                    className="rounded-2xl bg-white dark:bg-[#151D30] p-4 sm:p-5 shadow-sm border border-slate-200/70 dark:border-slate-800"
+                    className="rf-card p-4 animate-card-in stagger-1"
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                        {formatINR(totalAmount)} of {formatINR(monthlyBudget)} used ({displayPercent}%)
-                      </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-[var(--rf-text)]">
+                        Monthly budget
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setView('settings')}
+                        className="text-xs font-medium text-[var(--rf-primary-text)] hover:underline cursor-pointer rf-press"
+                      >
+                        Edit
+                      </button>
                     </div>
+
+                    <p className="mt-1.5 text-sm font-semibold text-[var(--rf-text)] tabular-nums">
+                      {formatINR(totalAmount)} of {formatINR(monthlyBudget)} used ({displayPercent}%)
+                    </p>
 
                     <div
                       role="progressbar"
@@ -987,108 +1533,131 @@ export default function App() {
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.min(100, Math.max(0, displayPercent))}
-                      className="mt-3 h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+                      className="mt-2.5 h-2 w-full rounded-full bg-[var(--rf-track)] overflow-hidden"
                     >
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${barClass}`}
-                        style={{ width: `${barWidth}%` }}
+                        className={`h-full w-full rounded-full origin-left transition-transform duration-300 ease-out ${barColorClass}`}
+                        style={{ transform: `scaleX(${budgetBarReady ? barFraction : 0})` }}
                       />
                     </div>
 
-                    {isOver ? (
-                      <p className={`mt-2.5 text-xs font-semibold tabular-nums ${statusTextClass}`}>
-                        Over budget by {formatINR(overBy)}
-                      </p>
-                    ) : isNear ? (
-                      <p className={`mt-2.5 text-xs font-semibold tabular-nums ${statusTextClass}`}>
-                        You&apos;ve used {displayPercent}% of your monthly budget
-                      </p>
-                    ) : null}
+                    <p className={`mt-2 text-xs font-medium tabular-nums ${statusTextClass}`}>
+                      {isOver ? `Over budget by ${formatINR(diffAmount)}` : `${formatINR(diffAmount)} left`}
+                    </p>
                   </section>
                 );
               })()}
 
-              {/* Bar Chart */}
-              <ExpenseBarChart period={period} data={chartData} isDark={isDark} />
+              {/* Bar Chart (Week, Month, Year only) */}
+              {period !== 'Today' && (
+                <div className={`animate-card-in ${showBudgetCard ? 'stagger-2' : 'stagger-1'}`}>
+                  <ExpenseBarChart period={period} data={chartData} isDark={isDark} />
+                </div>
+              )}
 
               {/* Where it went */}
-              <CategoryBreakdown
-                items={categoryBreakdown}
-                selectedCategory={selectedCategory}
-                onSelectCategory={setSelectedCategory}
-                isDark={isDark}
-              />
+              <div
+                className={`animate-card-in ${
+                  period === 'Today'
+                    ? showBudgetCard
+                      ? 'stagger-2'
+                      : 'stagger-1'
+                    : showBudgetCard
+                    ? 'stagger-3'
+                    : 'stagger-2'
+                }`}
+              >
+                <CategoryBreakdown
+                  items={categoryBreakdown}
+                  selectedCategory={selectedCategory}
+                  onSelectCategory={setSelectedCategory}
+                  isDark={isDark}
+                />
+              </div>
             </div>
 
             {/* Right column: Expenses grouped by date */}
             <section
               aria-label="Expenses list"
-              className="lg:col-span-5 space-y-3"
+              className={`lg:col-span-5 space-y-3 animate-card-in ${
+                period === 'Today'
+                  ? showBudgetCard
+                    ? 'stagger-3'
+                    : 'stagger-2'
+                  : showBudgetCard
+                  ? 'stagger-4'
+                  : 'stagger-3'
+              }`}
             >
               <div className="flex items-center justify-between px-1">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  {selectedCategory ? `${selectedCategory} expenses` : 'Expenses'}
+                <h2 className="text-base font-semibold text-[var(--rf-text)]">
+                  {selectedCategory
+                    ? `${CATEGORY_META[selectedCategory].label} expenses`
+                    : 'Expenses'}
                 </h2>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-medium text-[var(--rf-muted)]">
                   Swipe left to delete
                 </span>
               </div>
 
               {groupedExpenses.length === 0 ? (
-                <div className="rounded-2xl bg-white dark:bg-[#151D30] p-8 text-center shadow-sm border border-slate-200/70 dark:border-slate-800">
-                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                <div className="rf-card p-8 text-center">
+                  <p className="text-sm font-medium text-[var(--rf-text)]">
                     {selectedCategory
-                      ? `No ${selectedCategory} expenses in this period`
+                      ? `No ${CATEGORY_META[selectedCategory].label} expenses in this period`
                       : 'No expenses in this period yet'}
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <p className="text-xs text-[var(--rf-muted)] mt-1">
                     {selectedCategory
                       ? 'Tap Show all to see every category.'
-                      : 'Tap the magenta + button to add an expense.'}
+                      : 'Tap the + button to add an expense.'}
                   </p>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {groupedExpenses.map((group) => (
-                    <div
-                      key={group.date}
-                      className="rounded-2xl bg-white dark:bg-[#151D30] shadow-sm border border-slate-200/70 dark:border-slate-800 overflow-hidden"
-                    >
-                      <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/90 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                          {formatDayGroupLabel(group.date)}
-                        </span>
-                        <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                          {formatINR(group.dayTotal)}
-                        </span>
-                      </div>
+                <div className="space-y-3">
+                  {groupedExpenses.map((group, groupIdx) => {
+                    const staggerClass = `stagger-${Math.min(8, groupIdx + 2)}`;
+                    return (
+                      <div
+                        key={group.date}
+                        className={`rf-card overflow-hidden animate-card-in ${staggerClass}`}
+                      >
+                        <div className="flex items-center justify-between px-4 py-2.5 bg-[var(--rf-raised)]/55 border-b border-[var(--rf-border)]">
+                          <span className="text-xs font-medium text-[var(--rf-muted)]">
+                            {formatDayGroupLabel(group.date)}
+                          </span>
+                          <span className="text-xs font-semibold tabular-nums text-[var(--rf-text)]">
+                            {formatINR(group.dayTotal)}
+                          </span>
+                        </div>
 
-                      <div>
-                        {group.items.map((item, idx) => (
-                          <SwipeableExpenseRow
-                            key={item.id}
-                            expense={item}
-                            isDark={isDark}
-                            isLast={idx === group.items.length - 1}
-                            onEdit={(exp) => {
-                              setEditingExpense(exp);
-                              setSheetOpen(true);
-                            }}
-                            onDelete={(exp) => {
-                              void handleDeleteExpense(exp).catch(() => {});
-                            }}
-                          />
-                        ))}
+                        <div>
+                          {group.items.map((item, idx) => (
+                            <SwipeableExpenseRow
+                              key={item.id}
+                              expense={item}
+                              isDark={isDark}
+                              isLast={idx === group.items.length - 1}
+                              onEdit={(exp) => {
+                                setEditingExpense(exp);
+                                setSheetOpen(true);
+                              }}
+                              onDelete={(exp) => {
+                                void handleDeleteExpense(exp).catch(() => {});
+                              }}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {hasMoreExpenses && (
                     <button
                       type="button"
                       onClick={handleLoadMore}
                       disabled={loadingMore}
-                      className="w-full h-11 rounded-2xl bg-white dark:bg-[#151D30] border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-sm font-semibold text-[#153E75] dark:text-blue-300 flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                      className="w-full h-11 rf-card hover:bg-[var(--rf-raised)] text-sm font-medium text-[var(--rf-primary-text)] flex items-center justify-center gap-2 rf-press cursor-pointer disabled:opacity-60"
                     >
                       {loadingMore && <Loader2 className="w-4 h-4 animate-spin" />}
                       <span>{loadingMore ? 'Loading more...' : 'Load more expenses'}</span>
@@ -1101,16 +1670,18 @@ export default function App() {
         </main>
       )}
 
-      {/* Big Magenta "+" Floating Action Button */}
+      {/* Primary Bottom-Right Circular "+" Floating Action Button */}
       {view === 'reports' && !loadingExpenses && !loadError && (
-        <button
-          type="button"
-          onClick={openAddExpense}
-          aria-label="Add expense"
-          className="fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))] right-5 sm:bottom-8 sm:right-8 z-40 w-[62px] h-[62px] rounded-[20px] bg-[#C2185B] hover:bg-[#AD1457] active:scale-95 text-white shadow-xl shadow-[#C2185B]/35 flex items-center justify-center transition-all cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-pink-400/50"
-        >
-          <Plus className="w-8 h-8" strokeWidth={2.4} />
-        </button>
+        <div className="fixed bottom-[calc(20px+env(safe-area-inset-bottom))] right-5 z-40">
+          <button
+            type="button"
+            onClick={openAddExpense}
+            aria-label="Add expense"
+            className="w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full rf-fab flex items-center justify-center rf-press cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-[var(--rf-primary)]/35"
+          >
+            <Plus className="w-7 h-7" strokeWidth={2.25} />
+          </button>
+        </div>
       )}
 
       {/* Add / Edit Expense Bottom Sheet */}
@@ -1133,12 +1704,8 @@ export default function App() {
           onAction={snackbar.undoExpense ? handleUndoDelete : undefined}
           onDismiss={dismissSnackbar}
           variant={snackbar.variant}
+          closing={snackbarClosing}
         />
-      )}
-
-      {/* Native Android Kotlin/Compose Code Viewer */}
-      {showAndroidCode && (
-        <KotlinCodeModal onClose={() => setShowAndroidCode(false)} />
       )}
     </div>
   );

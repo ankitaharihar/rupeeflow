@@ -39,6 +39,7 @@ service cloud.firestore {
         'Health',
         'Fun',
         'Education',
+        'Loan',
         'Other'
       ];
     }
@@ -106,7 +107,7 @@ service cloud.firestore {
           || incoming().lastLoginAt == request.time
         );
 
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
     }
 
     // Private per-user expense records: users/{userId}/expenses/{expenseId}

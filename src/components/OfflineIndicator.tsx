@@ -25,7 +25,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="bg-amber-600 text-white text-xs font-medium px-4 py-1.5 flex items-center justify-center gap-2"
+      className="bg-[var(--rf-warning-soft)] text-[var(--rf-warning-text)] border-b border-[var(--rf-warning-border)] text-xs font-medium px-4 py-2 flex items-center justify-center gap-2"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
       <span>Offline — expenses continue saving on your device</span>

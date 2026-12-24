@@ -25,8 +25,8 @@ export default defineConfig(() => {
           short_name: 'RupeeFlow',
           description:
             'A simple, offline-ready personal expense tracker for Indian Rupees (₹).',
-          theme_color: '#153E75',
-          background_color: '#153E75',
+          theme_color: '#7550C8',
+          background_color: '#7550C8',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
@@ -63,8 +63,15 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/__\/auth/, /^\/\.well-known\//, /^\/api\//],
+          navigateFallbackDenylist: [
+            /^\/__\/auth/,
+            /^\/\.well-known\//,
+            /^\/api\//,
+            /^\/privacy(\/|$)/,
+            /^\/delete-account(\/|$)/,
+          ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['privacy.html', 'delete-account.html'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

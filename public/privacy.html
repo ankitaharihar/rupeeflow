@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · RupeeFlow</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%237550C8%27/%3E%3Ctext x=%2732%27 y=%2745%27 font-size=%2738%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27Arial%27 font-weight=%27bold%27%3E%E2%82%B9%3C/text%3E%3C/svg%3E">
+<script>
+(function(){try{var t=null;for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(/theme|dark|mode/i.test(k)){var v=String(localStorage.getItem(k)).toLowerCase();if(v.indexOf("dark")>-1||v==="true"){t="dark"}else if(v.indexOf("light")>-1||v==="false"){t="light"}}}if(t){document.documentElement.setAttribute("data-theme",t)}}catch(e){}})();
+</script>
+<style>
+:root{--bg:#ECE8F3;--card:#F8F6FB;--border:#DDD6EA;--text:#1E1A2B;--muted:#5A5468;--primary:#7550C8;--link:#5B3BB0;--warnbg:#FDECEE;--warntext:#9E2A36;--btnbg:#FFFFFF;--btntext:#3B2A78;--logotext:#FFFFFF}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0B0B0D;--card:#1A1A1D;--border:#2C2C31;--text:#FFFFFF;--muted:#9B9BA3;--primary:#B9A7F5;--link:#C9BBF8;--warnbg:#3A1A22;--warntext:#F5A3AA;--btnbg:#242428;--btntext:#FFFFFF;--logotext:#17141F}}
+:root[data-theme="dark"]{--bg:#0B0B0D;--card:#1A1A1D;--border:#2C2C31;--text:#FFFFFF;--muted:#9B9BA3;--primary:#B9A7F5;--link:#C9BBF8;--warnbg:#3A1A22;--warntext:#F5A3AA;--btnbg:#242428;--btntext:#FFFFFF;--logotext:#17141F}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--bg);border-bottom:1px solid var(--border)}
+.back{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:999px;background:var(--btnbg);color:var(--btntext);border:1px solid var(--border);text-decoration:none;font-weight:600;font-size:14px}
+.brand{display:flex;align-items:center;gap:8px;margin-left:auto;font-weight:700;font-size:17px}
+.logo{width:32px;height:32px;border-radius:9px;background:var(--primary);color:var(--logotext);display:flex;align-items:center;justify-content:center;font-weight:800}
+main{max-width:760px;margin:16px auto;padding:0 14px 40px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:22px}
+h1{margin:0 0 6px;font-size:26px;line-height:1.25}
+h2{font-size:18px;margin:24px 0 8px}
+.meta{color:var(--muted);margin:0}
+a{color:var(--link)}
+ul{padding-left:20px}
+li{margin:6px 0}
+footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="/?open=settings">← Back to RupeeFlow</a>
+  <div class="brand"><span class="logo" aria-hidden="true">₹</span>RupeeFlow</div>
+</header>
+<main>
+<div class="card">
+  <h1>Privacy Policy</h1>
+  <p class="meta">Effective date: 24 December 2026</p>
+  <p class="meta">Developer: Ankita Amrut Harihar, India</p>
+  <p class="meta">Contact: <a href="mailto:rupee.flowwapp@gmail.com">rupee.flowwapp@gmail.com</a></p>
+
+  <p>RupeeFlow is a personal expense tracker designed to keep your financial records private and under your control. This policy explains what information RupeeFlow collects, how it is used and protected, and the choices you have.</p>
+
+  <h2>1. What we collect</h2>
+  <ul>
+    <li><strong>Google account details:</strong> your verified email address and display name from Google Sign-In, used solely to identify your account and sign you in.</li>
+    <li><strong>Expenses you add:</strong> the amount, category, optional note, and date of each expense you enter or import.</li>
+    <li><strong>Optional monthly budget:</strong> the monthly budget amount you choose to set in Settings.</li>
+    <li><strong>Welcome email:</strong> when you create your account, we send one welcome email to your Google email address. We do not send marketing emails or newsletters.</li>
+  </ul>
+
+  <h2>2. Bank SMS parsing</h2>
+  <p>RupeeFlow never reads your SMS inbox and never asks for SMS permissions. When you voluntarily choose to paste or share a bank/UPI transaction SMS, only that text is sent over HTTPS to our server (with account, card, and long reference numbers masked), read by Google’s Gemini API to pre-fill the expense form, and is NOT stored by us. Nothing is saved to your expenses unless you review and tap Save yourself.</p>
+  <p>The masked SMS text is processed by the Gemini API, a Google service that we use on its free tier. Under Google’s <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Gemini API terms</a> for free use, Google may use this content to improve its products, and human reviewers may read it after Google disconnects it from our account. For this reason we mask account, card and long reference numbers before sending, and you should only paste an SMS if you are comfortable with this. You can always add expenses manually instead.</p>
+
+  <h2>3. Where data is stored</h2>
+  <p>Your account details, expenses, and optional monthly budget are stored in Google Firebase (Cloud Firestore, Mumbai region) and managed through Firebase Authentication.</p>
+
+  <h2>4. How your data is protected</h2>
+  <ul>
+    <li>All communication between your device, our server, and Google services uses HTTPS encryption in transit.</li>
+    <li>Firestore database security rules enforce strict owner-only access so only your verified signed-in account can read or write your own records.</li>
+    <li>The Gemini AI API key stays strictly on the server and is never sent to your browser or device.</li>
+  </ul>
+
+  <h2>5. Sharing, ads, and selling data</h2>
+  <p>We do not sell your data, show ads, use third-party trackers or analytics, or share your personal information with anyone except the Google services listed above that operate the app (Firebase Authentication, Cloud Firestore, and the Gemini API, which is used only when you choose to parse an SMS, under Google’s terms described in section 2).</p>
+
+  <h2>6. Data retention</h2>
+  <p>Your data remains stored in your account until you delete individual expenses, clear your expenses in Settings, or permanently delete your account.</p>
+
+  <h2>7. Your rights and choices</h2>
+  <ul>
+    <li><strong>Export your data:</strong> download all of your expenses as a CSV file anytime from Settings.</li>
+    <li><strong>Delete single expenses:</strong> swipe left to delete any individual expense inside the app.</li>
+    <li><strong>Delete your entire account:</strong> delete your account, all expenses, and your budget permanently anytime. See our <a href="/delete-account">account deletion instructions</a>.</li>
+  </ul>
+
+  <h2>8. Children’s privacy</h2>
+  <p>RupeeFlow is not intended for children under 13 years of age, and we do not knowingly collect personal information from children under 13.</p>
+
+  <h2>9. Changes to this policy</h2>
+  <p>If we update this Privacy Policy, we will post the revised version on this page and update the effective date above.</p>
+
+  <h2>10. Contact us</h2>
+  <p>If you have questions or requests about this Privacy Policy or your data, email Ankita Amrut Harihar at <a href="mailto:rupee.flowwapp@gmail.com">rupee.flowwapp@gmail.com</a>.</p>
+</div>
+<footer>© 2026 RupeeFlow · Ankita Amrut Harihar, India · <a href="/delete-account">Delete account info</a></footer>
+</main>
+</body>
+</html>

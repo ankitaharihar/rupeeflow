@@ -80,6 +80,8 @@ export function ExpenseFormSheet({
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
+  const [rendered, setRendered] = useState(isOpen);
+  const [closing, setClosing] = useState(false);
 
   // SMS parsing state (held strictly in memory; cleared on close/parse)
   const [smsOpen, setSmsOpen] = useState(false);
@@ -91,6 +93,43 @@ export function ExpenseFormSheet({
   const amountInputRef = useRef<HTMLInputElement>(null);
   const backdropPointerDownRef = useRef(false);
   const autoParsedSmsRef = useRef<string | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+
+    if (!rendered) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setRendered(false);
+      setClosing(false);
+      return;
+    }
+
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+      closeTimerRef.current = null;
+    }, 190);
+
+    return () => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [isOpen, rendered]);
 
   const runSmsParse = useCallback(async (textToParse: string) => {
     const masked = maskSensitiveNumbers(textToParse.trim());
@@ -293,16 +332,18 @@ export function ExpenseFormSheet({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, keypadOpen, smsOpen, saving, smsParsing, onClose]);
 
-  if (!isOpen || typeof document === 'undefined') return null;
+  if (!rendered || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px]"
+      className={`fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/45 ${
+        closing ? 'animate-backdrop-out pointer-events-none' : 'animate-backdrop-in'
+      }`}
       onPointerDown={(e) => {
         backdropPointerDownRef.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
-        if (!saving && backdropPointerDownRef.current && e.target === e.currentTarget) {
+        if (!closing && !saving && backdropPointerDownRef.current && e.target === e.currentTarget) {
           onClose();
         }
         backdropPointerDownRef.current = false;
@@ -313,16 +354,18 @@ export function ExpenseFormSheet({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[440px] max-h-[94vh] flex flex-col rounded-t-[26px] sm:rounded-[26px] bg-white dark:bg-[#151D30] text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden animate-sheet-up sm:animate-modal-fade"
+        className={`w-full sm:max-w-[440px] max-h-[94vh] flex flex-col rounded-t-[24px] sm:rounded-[20px] dark:sm:rounded-[24px] bg-[var(--rf-surface)] border border-[var(--rf-card-border)] text-[var(--rf-text)] shadow-2xl overflow-hidden ${
+          closing ? 'animate-sheet-down sm:animate-modal-out' : 'animate-sheet-up sm:animate-modal-fade'
+        }`}
       >
         {/* Drag handle (mobile) */}
-        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
-          <div className="w-9 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[var(--rf-border)]" />
         </div>
 
         {/* Sheet Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
-          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-[var(--rf-border)] shrink-0">
+          <h2 className="text-base sm:text-lg font-semibold text-[var(--rf-text)]">
             {editingExpense ? 'Edit expense' : 'Add expense'}
           </h2>
           <div className="flex items-center gap-1">
@@ -332,7 +375,7 @@ export function ExpenseFormSheet({
                 onClick={handleDelete}
                 disabled={saving}
                 aria-label="Delete expense"
-                className="w-10 h-10 flex items-center justify-center rounded-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition-colors cursor-pointer"
+                className="w-10 h-10 flex items-center justify-center rounded-xl text-[var(--rf-danger-text)] hover:bg-[var(--rf-danger-soft)] disabled:opacity-50 rf-press cursor-pointer"
               >
                 <Trash2 className="w-5 h-5" />
               </button>
@@ -342,7 +385,7 @@ export function ExpenseFormSheet({
               onClick={onClose}
               disabled={saving}
               aria-label="Close"
-              className="w-10 h-10 flex items-center justify-center rounded-full text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-10 h-10 flex items-center justify-center rounded-xl text-[var(--rf-muted)] hover:bg-[var(--rf-raised)] disabled:opacity-50 rf-press cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -350,7 +393,7 @@ export function ExpenseFormSheet({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto slim-scroll px-4 sm:px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto slim-scroll px-4 sm:px-6 py-4 space-y-4">
           {/* Paste bank SMS button / inline parser (add mode only) */}
           {!editingExpense && !smsOpen && !keypadOpen && (
             <div className="space-y-2">
@@ -361,15 +404,15 @@ export function ExpenseFormSheet({
                   setSmsError('');
                   setKeypadOpen(false);
                 }}
-                className="w-full h-11 rounded-2xl bg-[#E8F0FE] dark:bg-blue-950/50 hover:bg-[#D9E7FD] dark:hover:bg-blue-950/80 border border-[#153E75]/15 dark:border-blue-400/20 text-[#153E75] dark:text-blue-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-12 rounded-xl rf-btn-secondary text-[var(--rf-primary-text)] border-[var(--rf-border)] hover:bg-[var(--rf-primary-soft)] text-sm font-medium flex items-center justify-center gap-2 rf-press cursor-pointer"
               >
                 <MessageSquareText className="w-4 h-4 shrink-0" />
                 <span>Paste bank SMS</span>
               </button>
               {prefilledFromSms && (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-900/60 px-3 py-2 flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                  <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                <div className="rounded-xl bg-[var(--rf-success-soft)] border border-[var(--rf-success)]/30 px-3 py-2.5 flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[var(--rf-success-text)] shrink-0" />
+                  <p className="text-xs font-medium text-[var(--rf-success-text)]">
                     Filled from SMS — please review and tap Save.
                   </p>
                 </div>
@@ -378,11 +421,11 @@ export function ExpenseFormSheet({
           )}
 
           {smsOpen && !editingExpense ? (
-            <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-3 animate-modal-fade">
+            <div className="rounded-xl bg-[var(--rf-raised)]/60 border border-[var(--rf-border)] p-4 space-y-3 animate-modal-fade">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="bank-sms-input"
-                  className="text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="text-xs font-medium text-[var(--rf-text)]"
                 >
                   Paste bank or UPI SMS
                 </label>
@@ -390,7 +433,7 @@ export function ExpenseFormSheet({
                   type="button"
                   onClick={handlePasteClipboard}
                   disabled={smsParsing}
-                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#153E75] dark:text-blue-300 flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg bg-[var(--rf-surface)] border border-[var(--rf-border)] text-xs font-medium text-[var(--rf-primary-text)] flex items-center gap-1 hover:bg-[var(--rf-primary-soft)] disabled:opacity-50 rf-press cursor-pointer"
                 >
                   <ClipboardPaste className="w-3.5 h-3.5" />
                   <span>Paste</span>
@@ -408,20 +451,20 @@ export function ExpenseFormSheet({
                 maxLength={MAX_SMS_INPUT_LENGTH}
                 disabled={smsParsing}
                 placeholder="e.g., Rs.450.00 debited from A/c XXXX1234 to Swiggy on 19-12-26."
-                className="w-full rounded-xl bg-white dark:bg-[#151D30] border border-slate-200 dark:border-slate-700 px-3 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#153E75] dark:focus:ring-blue-400 resize-none disabled:opacity-60"
+                className="w-full rounded-xl bg-[var(--rf-surface)] border border-[var(--rf-border)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--rf-text)] placeholder:text-[var(--rf-muted)]/70 focus:outline-none focus:border-[var(--rf-primary)] focus:ring-2 focus:ring-[var(--rf-primary)]/25 resize-none disabled:opacity-60"
               />
 
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[var(--rf-muted)]">
                 Raw SMS text is never saved. Account numbers are masked automatically.
               </p>
 
               {smsError && (
                 <div
                   role="alert"
-                  className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 px-3 py-2 flex items-start gap-2"
+                  className="rounded-xl bg-[var(--rf-danger-soft)] border border-[var(--rf-danger-border)] px-3 py-2 flex items-start gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-                  <p className="text-xs leading-relaxed text-red-700 dark:text-red-300">
+                  <AlertCircle className="w-4 h-4 text-[var(--rf-danger-text)] shrink-0 mt-0.5" />
+                  <p className="text-xs leading-relaxed text-[var(--rf-danger-text)] font-medium">
                     {smsError}
                   </p>
                 </div>
@@ -436,7 +479,7 @@ export function ExpenseFormSheet({
                     setSmsError('');
                   }}
                   disabled={smsParsing}
-                  className="h-11 px-4 rounded-full text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                  className="h-11 px-4 rounded-xl rf-btn-secondary text-sm font-medium rf-press cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -444,7 +487,7 @@ export function ExpenseFormSheet({
                   type="button"
                   onClick={() => void runSmsParse(smsText)}
                   disabled={smsParsing || !smsText.trim()}
-                  className="flex-1 h-11 rounded-full bg-[#153E75] hover:bg-[#10305B] dark:bg-blue-500 dark:hover:bg-blue-400 text-white dark:text-slate-950 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 h-11 rounded-xl rf-btn-primary text-sm font-medium flex items-center justify-center gap-2 rf-press cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {smsParsing && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{smsParsing ? 'Reading SMS...' : 'Extract expense'}</span>
@@ -457,13 +500,13 @@ export function ExpenseFormSheet({
               <div>
                 <div
                   onClick={openAmountKeypad}
-                  className={`rounded-2xl bg-slate-50 dark:bg-slate-900/70 px-4 py-3 flex items-center gap-2 border transition-colors cursor-pointer ${
+                  className={`rounded-xl bg-[var(--rf-raised)]/55 px-4 py-3 flex items-center gap-2 border transition-colors cursor-pointer ${
                 keypadOpen
-                  ? 'border-[#153E75] dark:border-blue-400 ring-2 ring-[#153E75]/20 dark:ring-blue-400/25'
-                  : 'border-slate-200 dark:border-slate-700 hover:border-[#153E75]/60 dark:hover:border-blue-400/60'
+                  ? 'border-[var(--rf-primary)] ring-2 ring-[var(--rf-primary)]/20'
+                  : 'border-[var(--rf-border)] hover:border-[var(--rf-primary)]/50'
               }`}
             >
-              <span className="text-2xl font-semibold text-[#153E75] dark:text-blue-300 shrink-0 select-none">
+              <span className="text-2xl font-semibold text-[var(--rf-primary-text)] shrink-0 select-none">
                 ₹
               </span>
               <input
@@ -496,7 +539,7 @@ export function ExpenseFormSheet({
                 }}
                 placeholder="0"
                 aria-label="Amount in Rupees"
-                className="w-full min-w-0 bg-transparent text-3xl sm:text-4xl leading-tight font-bold tabular-nums tracking-tight text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:outline-none cursor-pointer"
+                className="w-full min-w-0 bg-transparent text-3xl sm:text-4xl leading-tight font-bold tabular-nums tracking-tight text-[var(--rf-text)] placeholder:text-[var(--rf-muted)]/45 focus:outline-none cursor-pointer"
               />
               {rawAmount && (
                 <button
@@ -506,7 +549,7 @@ export function ExpenseFormSheet({
                     setRawAmount('');
                     openAmountKeypad();
                   }}
-                  className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-2.5 h-8 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                  className="text-xs font-semibold text-[var(--rf-muted)] hover:text-[var(--rf-text)] px-2.5 h-8 rounded-lg hover:bg-[var(--rf-border)]/60 rf-press cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Clear
                 </button>
@@ -514,15 +557,15 @@ export function ExpenseFormSheet({
             </div>
             <div className="flex items-center justify-between px-1 mt-1.5 min-h-[16px]">
               {error ? (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                <p className="text-xs font-medium text-[var(--rf-danger-text)]">
                   {error}
                 </p>
               ) : parsedAmount >= 1000 ? (
-                <p className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                <p className="text-xs font-medium tabular-nums text-[var(--rf-muted)]">
                   {formatINR(parsedAmount)}
                 </p>
               ) : (
-                <p className="text-xs text-slate-400 dark:text-slate-500">
+                <p className="text-xs text-[var(--rf-muted)]">
                   {keypadOpen ? 'Tap numbers to enter amount' : 'Tap ₹ box to enter amount'}
                 </p>
               )}
@@ -532,7 +575,7 @@ export function ExpenseFormSheet({
           {/* Pop-up Number Keypad — appears right after clicking the ₹ amount box */}
           {keypadOpen ? (
             <div
-              className="rounded-2xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 p-2.5 space-y-2 animate-modal-fade"
+              className="rounded-xl bg-[var(--rf-raised)] border border-[var(--rf-border)] p-2.5 space-y-2 animate-modal-fade"
               role="group"
               aria-label="Amount keypad"
             >
@@ -545,7 +588,7 @@ export function ExpenseFormSheet({
                     aria-label={
                       key === 'back' ? 'Backspace' : key === '.' ? 'Decimal point' : key
                     }
-                    className="h-12 rounded-xl bg-white dark:bg-[#1E293B] hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-[0.96] flex items-center justify-center text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100 shadow-xs transition-all cursor-pointer select-none"
+                    className="h-12 rounded-xl bg-[var(--rf-surface)] hover:bg-[var(--rf-primary-soft)] flex items-center justify-center text-lg font-semibold tabular-nums text-[var(--rf-text)] border border-[var(--rf-border)] rf-press cursor-pointer select-none"
                   >
                     {key === 'back' ? <Delete className="w-5 h-5" /> : key}
                   </button>
@@ -554,7 +597,7 @@ export function ExpenseFormSheet({
               <button
                 type="button"
                 onClick={() => setKeypadOpen(false)}
-                className="w-full h-10 rounded-xl bg-[#153E75] hover:bg-[#10305B] dark:bg-blue-500 dark:hover:bg-blue-400 text-white dark:text-slate-950 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="w-full h-11 rounded-xl rf-btn-primary text-sm font-medium flex items-center justify-center gap-1.5 rf-press cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 <span>Done</span>
@@ -564,7 +607,7 @@ export function ExpenseFormSheet({
             <>
               {/* Category Colored Chips */}
               <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                <p className="text-xs font-medium text-[var(--rf-muted)] mb-2">
                   Category
                 </p>
                 <div className="grid grid-cols-4 gap-2">
@@ -572,23 +615,20 @@ export function ExpenseFormSheet({
                     const meta = CATEGORY_META[cat];
                     const isSelected = category === cat;
                     const activeBg = isDark ? meta.darkColor : meta.color;
-                    const softBg = isDark ? meta.darkSoftBg : meta.softBg;
-                    const textCol = isDark ? meta.darkTextColor : meta.textColor;
+                    const softBg = isDark ? '#242428' : meta.softBg;
+                    const textCol = isDark ? meta.darkColor : meta.textColor;
 
                     return (
                       <button
                         key={cat}
                         type="button"
                         onClick={() => setCategory(cat)}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-2.5 min-h-[56px] text-[11px] sm:text-xs font-semibold transition-all cursor-pointer active:scale-[0.97] ${
-                          isSelected ? 'shadow-sm' : ''
-                        }`}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-2xl px-1 py-2.5 min-h-[60px] text-[11px] sm:text-xs font-medium rf-press cursor-pointer"
                         style={
                           isSelected
                             ? {
                                 backgroundColor: activeBg,
-                                color: isDark ? '#0B1120' : '#FFFFFF',
-                                boxShadow: `0 2px 8px ${activeBg}45`,
+                                color: isDark ? '#17141F' : '#FFFFFF',
                               }
                             : {
                                 backgroundColor: softBg,
@@ -596,7 +636,11 @@ export function ExpenseFormSheet({
                               }
                         }
                       >
-                        <CategoryIcon category={cat} className="w-[18px] h-[18px]" />
+                        <CategoryIcon
+                          category={cat}
+                          className="w-[18px] h-[18px]"
+                          style={!isSelected && !isDark ? { color: meta.color } : undefined}
+                        />
                         <span className="truncate max-w-full">{meta.label}</span>
                       </button>
                     );
@@ -608,7 +652,7 @@ export function ExpenseFormSheet({
               <div>
                 <label
                   htmlFor="expense-note-input"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+                  className="block text-xs font-medium text-[var(--rf-muted)] mb-1.5"
                 >
                   Note (optional)
                 </label>
@@ -625,23 +669,23 @@ export function ExpenseFormSheet({
                   }}
                   placeholder="e.g., Lunch with friends, metro recharge"
                   maxLength={120}
-                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#153E75] dark:focus:ring-blue-400"
+                  className="rf-input w-full px-3.5 text-sm"
                 />
               </div>
 
               {/* Date Selector */}
               <div>
-                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                <span className="block text-xs font-medium text-[var(--rf-muted)] mb-1.5">
                   Date
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setDate(todayISO)}
-                    className={`h-11 px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`h-12 px-3.5 rounded-xl text-xs font-medium rf-press cursor-pointer whitespace-nowrap shrink-0 ${
                       date === todayISO
-                        ? 'bg-[#153E75] text-white dark:bg-blue-500 dark:text-slate-950'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        ? 'rf-btn-primary'
+                        : 'rf-btn-secondary text-[var(--rf-muted)] hover:text-[var(--rf-text)]'
                     }`}
                   >
                     Today
@@ -649,10 +693,10 @@ export function ExpenseFormSheet({
                   <button
                     type="button"
                     onClick={() => setDate(yesterdayISO)}
-                    className={`h-11 px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`h-12 px-3.5 rounded-xl text-xs font-medium rf-press cursor-pointer whitespace-nowrap shrink-0 ${
                       date === yesterdayISO
-                        ? 'bg-[#153E75] text-white dark:bg-blue-500 dark:text-slate-950'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        ? 'rf-btn-primary'
+                        : 'rf-btn-secondary text-[var(--rf-muted)] hover:text-[var(--rf-text)]'
                     }`}
                   >
                     Yesterday
@@ -663,7 +707,7 @@ export function ExpenseFormSheet({
                     max={todayISO}
                     onChange={(e) => setDate(e.target.value)}
                     aria-label="Choose expense date"
-                    className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#153E75] dark:focus:ring-blue-400"
+                    className="rf-input flex-1 min-w-0 px-3 text-xs font-medium"
                   />
                 </div>
               </div>
@@ -675,14 +719,14 @@ export function ExpenseFormSheet({
 
         {/* Sticky Footer Save Button */}
         {!smsOpen && (
-          <div className="px-4 sm:px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-[#151D30] shrink-0 space-y-2.5">
+          <div className="px-4 sm:px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[var(--rf-border)] bg-[var(--rf-surface)] shrink-0 space-y-2.5">
             {saveError && (
               <div
                 role="alert"
-                className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 px-3 py-2 flex items-start gap-2"
+                className="rounded-xl bg-[var(--rf-danger-soft)] border border-[var(--rf-danger-border)] px-3 py-2 flex items-start gap-2"
               >
-                <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-                <p className="text-xs leading-relaxed text-red-700 dark:text-red-300 break-words">
+                <AlertCircle className="w-4 h-4 text-[var(--rf-danger-text)] shrink-0 mt-0.5" />
+                <p className="text-xs leading-relaxed text-[var(--rf-danger-text)] font-medium break-words">
                   {saveError}
                 </p>
               </div>
@@ -691,10 +735,10 @@ export function ExpenseFormSheet({
               type="button"
               onClick={handleSubmit}
               disabled={saving}
-              className={`w-full h-12 rounded-full text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer shadow-md flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-not-allowed ${
+              className={`w-full h-12 rounded-full text-sm font-semibold rf-press cursor-pointer flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-not-allowed ${
                 canSave
-                  ? 'bg-[#C2185B] hover:bg-[#AD1457] text-white shadow-[#C2185B]/25'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shadow-none'
+                  ? 'bg-[var(--rf-fab-bg)] hover:bg-[var(--rf-fab-hover)] text-[var(--rf-primary-ink)]'
+                  : 'bg-[var(--rf-raised)] text-[var(--rf-muted)] border border-[var(--rf-border)]'
               }`}
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}

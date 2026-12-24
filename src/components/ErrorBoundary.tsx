@@ -22,16 +22,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.error) {
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F6FA] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-          <div className="max-w-sm w-full rounded-2xl bg-white dark:bg-[#151D30] p-6 shadow-md border border-slate-200 dark:border-slate-800 text-center">
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#ECE8F3] dark:bg-[#0B0B0D] text-[#1E1A2B] dark:text-[#FFFFFF]">
+          <div className="max-w-sm w-full rounded-2xl dark:rounded-[24px] bg-[#F8F6FB] dark:bg-[#1A1A1D] p-6 shadow-md border border-[#DDD6EA] dark:border-[#2C2C31] text-center">
             <h1 className="text-lg font-bold">Something went wrong</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-mono break-words">
+            <p className="text-xs text-[#5A5468] dark:text-[#9B9BA3] mt-2 font-mono break-words">
               {this.state.error.message}
             </p>
             <button
               type="button"
               onClick={() => this.setState({ error: null })}
-              className="mt-5 h-11 px-5 rounded-full bg-[#153E75] text-white text-sm font-semibold cursor-pointer"
+              className="mt-5 h-11 px-5 rounded-full bg-[#7550C8] dark:bg-[#F3EFE3] text-white dark:text-[#17141F] text-sm font-semibold cursor-pointer"
             >
               Try again
             </button>

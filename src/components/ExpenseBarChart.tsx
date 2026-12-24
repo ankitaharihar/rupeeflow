@@ -35,75 +35,72 @@ export function ExpenseBarChart({ period, data, isDark }: ExpenseBarChartProps) 
   const showEveryNthLabel = barCount > 15 ? 5 : 1;
 
   return (
-    <section
-      aria-label={title}
-      className="rounded-2xl bg-white dark:bg-[#151D30] p-5 shadow-sm border border-slate-200/70 dark:border-slate-800"
-    >
+    <section aria-label={title} className="rf-card p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4 mb-4 min-h-[28px]">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+        <h2 className="text-base font-semibold text-[var(--rf-text)]">
           {title}
         </h2>
         {activeDatum ? (
-          <div className="text-sm font-medium tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
-            <span className="text-slate-500 dark:text-slate-400 mr-1.5">
+          <div className="text-sm font-medium tabular-nums text-[var(--rf-text)] whitespace-nowrap">
+            <span className="text-[var(--rf-muted)] mr-1.5">
               {activeDatum.fullLabel}:
             </span>
-            <span className="font-semibold text-[#153E75] dark:text-blue-300">
+            <span className="font-semibold text-[var(--rf-primary-text)]">
               {formatINR(activeDatum.value)}
             </span>
           </div>
         ) : (
-          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+          <span className="text-xs font-medium text-[#3F3A4D] dark:text-[var(--rf-muted)] tabular-nums whitespace-nowrap">
             Peak {formatINRCompact(maxValue)}
           </span>
         )}
       </div>
 
       {maxValue === 0 ? (
-        <div className="h-[190px] flex flex-col items-center justify-center text-center rounded-xl bg-slate-50 dark:bg-slate-900/50">
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+        <div className="h-[188px] flex flex-col items-center justify-center text-center rounded-2xl bg-[var(--rf-raised)]">
+          <p className="text-sm font-medium text-[var(--rf-text)]">
             No spending recorded for this period
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-xs text-[var(--rf-muted)] mt-1">
             Tap the + button to add an expense
           </p>
         </div>
       ) : (
         <div className="relative">
-          {/* Y-axis subtle horizontal guide lines */}
-          <div className="flex gap-1.5 sm:gap-2">
-            <div className="flex flex-col justify-between h-[168px] text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 text-right shrink-0 w-9 sm:w-11 pt-0.5 pb-0.5">
+          <div className="flex gap-2">
+            <div className="flex flex-col justify-between h-[176px] text-xs tabular-nums text-[#3F3A4D] dark:text-[var(--rf-muted)] text-right shrink-0 w-10 sm:w-12 pt-0.5 pb-0.5">
               <span>{formatINRCompact(yMax)}</span>
               <span>{formatINRCompact(yMax / 2)}</span>
               <span>₹0</span>
             </div>
 
             <div className="flex-1 min-w-0">
-              <div className="relative h-[168px] flex items-end gap-[2px] sm:gap-1.5 border-b border-slate-200 dark:border-slate-700">
-                {/* Horizontal gridlines */}
+              <div className="relative h-[176px] flex items-end gap-[3px] sm:gap-1.5 border-b border-[var(--rf-border)]">
+                {/* Light horizontal grid lines */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-slate-200/80 dark:border-slate-800"
+                  className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-[var(--rf-border)]"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-slate-200/80 dark:border-slate-800"
+                  className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--rf-border)]"
                 />
 
                 {data.map((d) => {
-                  const pct = d.value > 0 ? Math.max(4, (d.value / yMax) * 100) : 0;
+                  const pct = d.value > 0 ? Math.max(5, (d.value / yMax) * 100) : 0;
                   const isActive = activeKey === d.key;
-                  const defaultFill = isDark ? '#3B82F6' : '#153E75';
-                  const activeFill = isDark ? '#F472B6' : '#C2185B';
-                  const barColor = isActive
-                    ? activeFill
-                    : d.color
+                  const isPeak = maxValue > 0 && d.value === maxValue;
+                  const isHighlighted = !d.color && (d.isCurrent || isPeak || isActive);
+
+                  const barBackground = d.color
                     ? d.color
-                    : d.isCurrent
+                    : isHighlighted
                     ? isDark
-                      ? '#60A5FA'
-                      : '#1E56A0'
-                    : defaultFill;
+                      ? '#B9A7F5'
+                      : '#7550C8'
+                    : isDark
+                    ? '#F3EFE3'
+                    : '#A98AE8';
 
                   return (
                     <button
@@ -115,19 +112,19 @@ export function ExpenseBarChart({ period, data, isDark }: ExpenseBarChartProps) 
                       onBlur={() => setActiveKey(null)}
                       onClick={() => setActiveKey((prev) => (prev === d.key ? null : d.key))}
                       aria-label={`${d.fullLabel}: ${formatINR(d.value)}`}
-                      className="group relative flex-1 h-full flex items-end justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#153E75] dark:focus-visible:ring-blue-400 rounded-t-sm cursor-pointer min-w-[4px]"
+                      className="group relative flex-1 h-full flex items-end justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rf-primary)] rounded-t-md cursor-pointer min-w-[4px]"
                     >
                       {d.value > 0 ? (
                         <div
-                          className="w-full max-w-[34px] rounded-t-md transition-all duration-200"
+                          className="w-full max-w-[30px] rounded-t-lg animate-bar-y transition-opacity duration-150 ease-out"
                           style={{
                             height: `${pct}%`,
-                            backgroundColor: barColor,
-                            opacity: activeKey && !isActive ? 0.45 : 1,
+                            background: barBackground,
+                            opacity: activeKey && !isActive ? 0.38 : 1,
                           }}
                         />
                       ) : (
-                        <div className="w-full max-w-[34px] h-[2px] rounded-full bg-slate-200 dark:bg-slate-800" />
+                        <div className="w-full max-w-[30px] h-[2px] rounded-full bg-[var(--rf-border)]" />
                       )}
                     </button>
                   );
@@ -135,7 +132,7 @@ export function ExpenseBarChart({ period, data, isDark }: ExpenseBarChartProps) 
               </div>
 
               {/* X-axis labels */}
-              <div className="flex items-center gap-[2px] sm:gap-1.5 mt-2">
+              <div className="flex items-center gap-[3px] sm:gap-1.5 mt-2">
                 {data.map((d, idx) => {
                   const shouldShow =
                     barCount <= 15 ||
@@ -143,15 +140,14 @@ export function ExpenseBarChart({ period, data, isDark }: ExpenseBarChartProps) 
                     idx === barCount - 1 ||
                     (idx + 1) % showEveryNthLabel === 0;
                   const isActive = activeKey === d.key;
+                  const isPeak = maxValue > 0 && d.value === maxValue;
                   return (
                     <div
                       key={d.key}
-                      className={`flex-1 text-center text-[11px] tabular-nums truncate ${
-                        isActive
-                          ? 'font-semibold text-[#C2185B] dark:text-pink-400'
-                          : d.isCurrent
-                          ? 'font-semibold text-slate-800 dark:text-slate-100'
-                          : 'text-slate-500 dark:text-slate-400'
+                      className={`flex-1 text-center text-xs tabular-nums truncate ${
+                        isActive || d.isCurrent || isPeak
+                          ? 'font-semibold text-[var(--rf-primary-text)]'
+                          : 'text-[#3F3A4D] dark:text-[var(--rf-muted)]'
                       }`}
                     >
                       {shouldShow ? d.label : ''}

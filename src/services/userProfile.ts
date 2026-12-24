@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 
 const MAX_DISPLAY_NAME_LENGTH = 100;
@@ -81,5 +81,18 @@ export async function updateMonthlyBudget(userId: string, amount: number): Promi
     return rounded;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Permanently deletes the user's profile document at users/{userId}.
+ * Called only after all expenses under users/{userId}/expenses have been removed.
+ */
+export async function deleteUserProfile(userId: string): Promise<void> {
+  const path = `users/${userId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

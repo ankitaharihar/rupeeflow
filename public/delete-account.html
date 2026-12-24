@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete Your Account &amp; Data · RupeeFlow</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%237550C8%27/%3E%3Ctext x=%2732%27 y=%2745%27 font-size=%2738%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27Arial%27 font-weight=%27bold%27%3E%E2%82%B9%3C/text%3E%3C/svg%3E">
+<script>
+(function(){try{var t=null;for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(/theme|dark|mode/i.test(k)){var v=String(localStorage.getItem(k)).toLowerCase();if(v.indexOf("dark")>-1||v==="true"){t="dark"}else if(v.indexOf("light")>-1||v==="false"){t="light"}}}if(t){document.documentElement.setAttribute("data-theme",t)}}catch(e){}})();
+</script>
+<style>
+:root{--bg:#ECE8F3;--card:#F8F6FB;--border:#DDD6EA;--text:#1E1A2B;--muted:#5A5468;--primary:#7550C8;--link:#5B3BB0;--warnbg:#FDECEE;--warntext:#9E2A36;--btnbg:#FFFFFF;--btntext:#3B2A78;--logotext:#FFFFFF}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0B0B0D;--card:#1A1A1D;--border:#2C2C31;--text:#FFFFFF;--muted:#9B9BA3;--primary:#B9A7F5;--link:#C9BBF8;--warnbg:#3A1A22;--warntext:#F5A3AA;--btnbg:#242428;--btntext:#FFFFFF;--logotext:#17141F}}
+:root[data-theme="dark"]{--bg:#0B0B0D;--card:#1A1A1D;--border:#2C2C31;--text:#FFFFFF;--muted:#9B9BA3;--primary:#B9A7F5;--link:#C9BBF8;--warnbg:#3A1A22;--warntext:#F5A3AA;--btnbg:#242428;--btntext:#FFFFFF;--logotext:#17141F}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--bg);border-bottom:1px solid var(--border)}
+.back{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:999px;background:var(--btnbg);color:var(--btntext);border:1px solid var(--border);text-decoration:none;font-weight:600;font-size:14px}
+.brand{display:flex;align-items:center;gap:8px;margin-left:auto;font-weight:700;font-size:17px}
+.logo{width:32px;height:32px;border-radius:9px;background:var(--primary);color:var(--logotext);display:flex;align-items:center;justify-content:center;font-weight:800}
+main{max-width:760px;margin:16px auto;padding:0 14px 40px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:22px}
+h1{margin:0 0 6px;font-size:26px;line-height:1.25}
+h2{font-size:18px;margin:24px 0 8px}
+.meta{color:var(--muted);margin:0}
+a{color:var(--link)}
+ol,ul{padding-left:22px}
+li{margin:6px 0}
+.warning{background:var(--warnbg);color:var(--warntext);border-radius:14px;padding:14px;margin:16px 0}
+footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="/?open=settings">← Back to RupeeFlow</a>
+  <div class="brand"><span class="logo" aria-hidden="true">₹</span>RupeeFlow</div>
+</header>
+<main>
+<div class="card">
+  <h1>Delete Your Account &amp; Data</h1>
+  <p class="meta">RupeeFlow · Developer: Ankita Amrut Harihar, India</p>
+
+  <div class="warning"><strong>Permanent and immediate:</strong> Deleting your account removes all of your RupeeFlow data immediately and cannot be undone. Export your expenses to CSV first if you want a personal backup.</div>
+
+  <h2>How to delete your account inside the app</h2>
+  <ol>
+    <li>Open <a href="/">RupeeFlow</a> and sign in with your Google account.</li>
+    <li>Tap the <strong>Settings</strong> icon (gear) in the top bar.</li>
+    <li>Optional: tap <strong>Export to CSV</strong> to keep a copy of your expenses.</li>
+    <li>Scroll to the bottom to the <strong>Danger zone</strong> and tap <strong>Delete my account</strong>.</li>
+    <li>Type <strong>DELETE</strong> to confirm, tap <strong>Delete permanently</strong>, and confirm with the same Google account.</li>
+  </ol>
+
+  <h2>What gets deleted</h2>
+  <ul>
+    <li>Your RupeeFlow account (Google sign-in link)</li>
+    <li>All your saved expenses</li>
+    <li>Your monthly budget and profile</li>
+  </ul>
+  <p>Deletion happens immediately. We do not keep a copy.</p>
+
+  <h2>Can’t sign in?</h2>
+  <p>Email <a href="mailto:rupee.flowwapp@gmail.com?subject=RupeeFlow%20account%20deletion%20request">rupee.flowwapp@gmail.com</a> from the email address linked to your RupeeFlow account, with the subject “RupeeFlow account deletion request”. We will delete your account and all data within 30 days and confirm by email.</p>
+
+  <p>Read our <a href="/privacy">Privacy Policy</a>.</p>
+</div>
+<footer>© 2026 RupeeFlow · Ankita Amrut Harihar, India</footer>
+</main>
+</body>
+</html>

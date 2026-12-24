@@ -18,6 +18,7 @@ export type ExpenseCategory =
   | 'Health'
   | 'Fun'
   | 'Education'
+  | 'Loan'
   | 'Other';
 
 export const ALLOWED_CATEGORIES: readonly ExpenseCategory[] = [
@@ -28,6 +29,7 @@ export const ALLOWED_CATEGORIES: readonly ExpenseCategory[] = [
   'Health',
   'Fun',
   'Education',
+  'Loan',
   'Other',
 ];
 
@@ -315,5 +317,14 @@ export const VALID_OWNER_CASES: SecurityTestCase[] = [
       monthlyBudget: 10000001,
     },
     expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 111,
+    name: 'Owner creates valid Loan & EMI expense',
+    operation: 'create',
+    path: '/users/alice/expenses/exp_loan_1',
+    auth: { uid: 'alice', emailVerified: true },
+    payload: { ...BASE_VALID_DOC, category: 'Loan', note: 'Home loan EMI' },
+    expected: 'ALLOW',
   },
 ];
