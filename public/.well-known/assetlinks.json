@@ -1,6 +1,21 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.ankitaharihar.rupeeflow",
+      "sha256_cert_fingerprints": [
+        "16:54:EE:36:DE:73:08:49:76:1F:13:DC:C8:45:49:76:4A:94:7A:87:7B:F2:73:90:DD:6B:A1:50:9A:4B:F9:B1",
+        "8E:45:21:33:57:A4:11:EB:04:D9:30:F4:33:5D:8F:86:1C:1B:2F:73:3A:96:7E:E6:DF:5A:24:16:2E:62:F2:26"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "studio.ai.rupeeflow_ani.twa",
