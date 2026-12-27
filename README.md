@@ -1,4 +1,4 @@
-# 💸 RupeeFlow: Personal Expense Tracker
+# 💸 RupeeFlow: Personal Expense Tracker..
  
 A mobile-first expense tracker for Indian users. Log what you spend, set a monthly budget, and see where your money goes **today, this week, this month or this year**. All amounts are in ₹, formatted the Indian way (₹1,25,000).
  
