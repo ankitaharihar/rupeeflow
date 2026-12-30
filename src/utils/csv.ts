@@ -21,6 +21,18 @@ export function expensesToCSV(expenses: Expense[]): string {
   return [header, ...rows].join('\n');
 }
 
+export const SAMPLE_CSV_FILENAME = 'rupeeflow-sample.csv';
+
+/** Generates a sample CSV template matching the import format. */
+export function buildSampleExpensesCSV(): string {
+  return [
+    'date,amount,category,note',
+    '2026-12-01,120,Food,Lunch',
+    '2026-12-02,40,Transport,Auto fare',
+    '2026-12-03,850,Bills,Internet bill',
+  ].join('\n');
+}
+
 /** Triggers a browser download of the CSV backup file. */
 export function downloadCSV(content: string, filename: string): void {
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });

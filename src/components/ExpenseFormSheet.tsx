@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Check,
   ClipboardPaste,
-  Delete,
   Loader2,
   MessageSquareText,
   Trash2,
@@ -24,12 +23,18 @@ import {
   parseBankSms,
 } from '../utils/sms';
 import { MAX_AMOUNT, MAX_NOTE_LENGTH } from '../services/expenses';
+import {
+  clearExpenseDraft,
+  saveExpenseDraft,
+  type SavedExpenseDraft,
+} from '../data/storage';
 import { getUserFriendlyFirestoreError } from '../firebase';
 import { CategoryIcon } from './CategoryIcon';
 
 interface ExpenseFormSheetProps {
   isOpen: boolean;
   editingExpense: Expense | null;
+  initialDraft?: SavedExpenseDraft | null;
   initialSharedSms?: string | null;
   onConsumeSharedSms?: () => void;
   isDark: boolean;
@@ -44,10 +49,12 @@ interface ExpenseFormSheetProps {
   onDelete?: (expense: Expense) => Promise<void>;
 }
 
-const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'] as const;
-
 function sanitizeAmountInput(next: string): string {
-  const cleaned = next.replace(/[^0-9.]/g, '');
+  const withNormalizedDecimal =
+    !next.includes('.') && (next.match(/,/g) || []).length === 1
+      ? next.replace(',', '.')
+      : next.replace(/,/g, '');
+  const cleaned = withNormalizedDecimal.replace(/[^0-9.]/g, '');
   const dotIdx = cleaned.indexOf('.');
   const normalized =
     dotIdx >= 0
@@ -65,6 +72,7 @@ function sanitizeAmountInput(next: string): string {
 export function ExpenseFormSheet({
   isOpen,
   editingExpense,
+  initialDraft,
   initialSharedSms,
   onConsumeSharedSms,
   isDark,
@@ -79,7 +87,7 @@ export function ExpenseFormSheet({
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [keypadOpen, setKeypadOpen] = useState(false);
+  const [formReady, setFormReady] = useState(false);
   const [rendered, setRendered] = useState(isOpen);
   const [closing, setClosing] = useState(false);
 
@@ -154,7 +162,6 @@ export function ExpenseFormSheet({
       setDate(result.data.date);
       setError('');
       setSaveError('');
-      setKeypadOpen(false);
       setSmsText('');
       setSmsError('');
       setSmsOpen(false);
@@ -166,6 +173,7 @@ export function ExpenseFormSheet({
 
   useEffect(() => {
     if (!isOpen) {
+      setFormReady(false);
       setSmsText('');
       setSmsError('');
       setSmsOpen(false);
@@ -174,7 +182,23 @@ export function ExpenseFormSheet({
       autoParsedSmsRef.current = null;
       return;
     }
-    if (editingExpense) {
+
+    const matchingDraft =
+      initialDraft &&
+      ((editingExpense &&
+        initialDraft.mode === 'edit' &&
+        initialDraft.editingExpense?.id === editingExpense.id) ||
+        (!editingExpense && initialDraft.mode === 'add'))
+        ? initialDraft
+        : null;
+
+    if (matchingDraft) {
+      setRawAmount(sanitizeAmountInput(matchingDraft.amount));
+      setCategory(matchingDraft.category);
+      setNote(matchingDraft.note);
+      setDate(matchingDraft.date || getTodayISO());
+      setPrefilledFromSms(false);
+    } else if (editingExpense) {
       setRawAmount(String(editingExpense.amount));
       setCategory(editingExpense.category);
       setNote(editingExpense.note);
@@ -193,9 +217,31 @@ export function ExpenseFormSheet({
     setError('');
     setSaveError('');
     setSaving(false);
-    setKeypadOpen(false);
+    setFormReady(true);
     backdropPointerDownRef.current = false;
-  }, [isOpen, editingExpense]);
+  }, [isOpen, editingExpense, initialDraft]);
+
+  // Save unsaved draft to sessionStorage while the sheet is open
+  useEffect(() => {
+    if (!isOpen || !formReady) return;
+    saveExpenseDraft({
+      mode: editingExpense ? 'edit' : 'add',
+      editingExpense: editingExpense ?? null,
+      amount: rawAmount,
+      category,
+      note,
+      date,
+    });
+  }, [isOpen, formReady, editingExpense, rawAmount, category, note, date]);
+
+  // Focus amount input when opening the sheet for a new expense (unless SMS parser is open)
+  useEffect(() => {
+    if (!isOpen || editingExpense || smsOpen || initialSharedSms) return;
+    const frame = window.requestAnimationFrame(() => {
+      amountInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen, editingExpense, smsOpen, initialSharedSms]);
 
   // Handle SMS shared into RupeeFlow via PWA share_target
   useEffect(() => {
@@ -213,41 +259,21 @@ export function ExpenseFormSheet({
     void runSmsParse(masked);
   }, [isOpen, editingExpense, initialSharedSms, onConsumeSharedSms, runSmsParse]);
 
-  const appendKey = useCallback((key: string) => {
-    setError('');
-    setRawAmount((prev) => {
-      if (key === 'back') return prev.slice(0, -1);
-      if (key === '.') {
-        if (prev.includes('.')) return prev;
-        return prev === '' ? '0.' : `${prev}.`;
-      }
-      return sanitizeAmountInput(prev + key);
-    });
-  }, []);
-
   const parsedAmount = Number(rawAmount);
   const canSave = Number.isFinite(parsedAmount) && parsedAmount > 0 && Boolean(date);
   const todayISO = getTodayISO();
   const yesterdayISO = toISODate(addDays(new Date(), -1));
-
-  const openAmountKeypad = () => {
-    setKeypadOpen(true);
-    setError('');
-    amountInputRef.current?.focus();
-  };
 
   const handleSubmit = useCallback(async () => {
     if (saving) return;
     const amountNum = Number(rawAmount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
       setError('Enter an amount greater than ₹0');
-      setKeypadOpen(true);
       amountInputRef.current?.focus();
       return;
     }
     if (amountNum > MAX_AMOUNT) {
       setError('Amount cannot exceed ₹10,00,00,000');
-      setKeypadOpen(true);
       amountInputRef.current?.focus();
       return;
     }
@@ -266,6 +292,7 @@ export function ExpenseFormSheet({
         note: note.trim().slice(0, MAX_NOTE_LENGTH),
         date,
       });
+      clearExpenseDraft();
       onClose();
     } catch (err) {
       setSaveError(
@@ -285,6 +312,7 @@ export function ExpenseFormSheet({
     setSaving(true);
     try {
       await onDelete(editingExpense);
+      clearExpenseDraft();
       onClose();
     } catch (err) {
       setSaveError(
@@ -321,8 +349,6 @@ export function ExpenseFormSheet({
           setSmsOpen(false);
           setSmsText('');
           setSmsError('');
-        } else if (keypadOpen) {
-          setKeypadOpen(false);
         } else {
           onClose();
         }
@@ -330,7 +356,7 @@ export function ExpenseFormSheet({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, keypadOpen, smsOpen, saving, smsParsing, onClose]);
+  }, [isOpen, smsOpen, saving, smsParsing, onClose]);
 
   if (!rendered || typeof document === 'undefined') return null;
 
@@ -395,14 +421,13 @@ export function ExpenseFormSheet({
         {/* Body */}
         <div className="flex-1 overflow-y-auto slim-scroll px-4 sm:px-6 py-4 space-y-4">
           {/* Paste bank SMS button / inline parser (add mode only) */}
-          {!editingExpense && !smsOpen && !keypadOpen && (
+          {!editingExpense && !smsOpen && (
             <div className="space-y-2">
               <button
                 type="button"
                 onClick={() => {
                   setSmsOpen(true);
                   setSmsError('');
-                  setKeypadOpen(false);
                 }}
                 className="w-full h-12 rounded-xl rf-btn-secondary text-[var(--rf-primary-text)] border-[var(--rf-border)] hover:bg-[var(--rf-primary-soft)] text-sm font-medium flex items-center justify-center gap-2 rf-press cursor-pointer"
               >
@@ -496,115 +521,68 @@ export function ExpenseFormSheet({
             </div>
           ) : (
             <>
-              {/* Clickable Amount Box — opens the number keypad right on click */}
+              {/* Amount Input — opens device numeric/decimal keyboard */}
               <div>
                 <div
-                  onClick={openAmountKeypad}
-                  className={`rounded-xl bg-[var(--rf-raised)]/55 px-4 py-3 flex items-center gap-2 border transition-colors cursor-pointer ${
-                keypadOpen
-                  ? 'border-[var(--rf-primary)] ring-2 ring-[var(--rf-primary)]/20'
-                  : 'border-[var(--rf-border)] hover:border-[var(--rf-primary)]/50'
-              }`}
-            >
-              <span className="text-2xl font-semibold text-[var(--rf-primary-text)] shrink-0 select-none">
-                ₹
-              </span>
-              <input
-                ref={amountInputRef}
-                type="text"
-                inputMode="none"
-                autoComplete="off"
-                value={rawAmount}
-                onFocus={() => {
-                  setKeypadOpen(true);
-                  setError('');
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openAmountKeypad();
-                }}
-                onChange={(e) => {
-                  setError('');
-                  setRawAmount(sanitizeAmountInput(e.target.value));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (canSave) {
-                      handleSubmit();
-                    } else {
-                      setKeypadOpen(true);
-                    }
-                  }
-                }}
-                placeholder="0"
-                aria-label="Amount in Rupees"
-                className="w-full min-w-0 bg-transparent text-3xl sm:text-4xl leading-tight font-bold tabular-nums tracking-tight text-[var(--rf-text)] placeholder:text-[var(--rf-muted)]/45 focus:outline-none cursor-pointer"
-              />
-              {rawAmount && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRawAmount('');
-                    openAmountKeypad();
-                  }}
-                  className="text-xs font-semibold text-[var(--rf-muted)] hover:text-[var(--rf-text)] px-2.5 h-8 rounded-lg hover:bg-[var(--rf-border)]/60 rf-press cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={() => amountInputRef.current?.focus()}
+                  className="rounded-xl bg-[var(--rf-raised)]/55 px-4 py-3 flex items-center gap-2 border border-[var(--rf-border)] hover:border-[var(--rf-primary)]/50 focus-within:border-[var(--rf-primary)] focus-within:ring-2 focus-within:ring-[var(--rf-primary)]/20 transition-colors cursor-text"
                 >
-                  Clear
-                </button>
-              )}
-            </div>
-            <div className="flex items-center justify-between px-1 mt-1.5 min-h-[16px]">
-              {error ? (
-                <p className="text-xs font-medium text-[var(--rf-danger-text)]">
-                  {error}
-                </p>
-              ) : parsedAmount >= 1000 ? (
-                <p className="text-xs font-medium tabular-nums text-[var(--rf-muted)]">
-                  {formatINR(parsedAmount)}
-                </p>
-              ) : (
-                <p className="text-xs text-[var(--rf-muted)]">
-                  {keypadOpen ? 'Tap numbers to enter amount' : 'Tap ₹ box to enter amount'}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Pop-up Number Keypad — appears right after clicking the ₹ amount box */}
-          {keypadOpen ? (
-            <div
-              className="rounded-xl bg-[var(--rf-raised)] border border-[var(--rf-border)] p-2.5 space-y-2 animate-modal-fade"
-              role="group"
-              aria-label="Amount keypad"
-            >
-              <div className="grid grid-cols-3 gap-2">
-                {KEYPAD_KEYS.map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => appendKey(key)}
-                    aria-label={
-                      key === 'back' ? 'Backspace' : key === '.' ? 'Decimal point' : key
-                    }
-                    className="h-12 rounded-xl bg-[var(--rf-surface)] hover:bg-[var(--rf-primary-soft)] flex items-center justify-center text-lg font-semibold tabular-nums text-[var(--rf-text)] border border-[var(--rf-border)] rf-press cursor-pointer select-none"
-                  >
-                    {key === 'back' ? <Delete className="w-5 h-5" /> : key}
-                  </button>
-                ))}
+                  <span className="text-2xl font-semibold text-[var(--rf-primary-text)] shrink-0 select-none">
+                    ₹
+                  </span>
+                  <input
+                    ref={amountInputRef}
+                    type="text"
+                    inputMode="decimal"
+                    pattern="[0-9]*[.,]?[0-9]*"
+                    autoComplete="off"
+                    autoFocus={!editingExpense && !smsOpen && !initialSharedSms}
+                    value={rawAmount}
+                    onFocus={() => setError('')}
+                    onChange={(e) => {
+                      setError('');
+                      setRawAmount(sanitizeAmountInput(e.target.value));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (canSave) {
+                          handleSubmit();
+                        }
+                      }
+                    }}
+                    placeholder="0"
+                    aria-label="Amount in Rupees"
+                    className="w-full min-w-0 bg-transparent text-3xl sm:text-4xl leading-tight font-bold tabular-nums tracking-tight text-[var(--rf-text)] placeholder:text-[var(--rf-muted)]/45 focus:outline-none cursor-text"
+                  />
+                  {rawAmount && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRawAmount('');
+                        amountInputRef.current?.focus();
+                      }}
+                      className="text-xs font-semibold text-[var(--rf-muted)] hover:text-[var(--rf-text)] px-2.5 h-8 rounded-lg hover:bg-[var(--rf-border)]/60 rf-press cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between px-1 mt-1.5 min-h-[16px]">
+                  {error ? (
+                    <p className="text-xs font-medium text-[var(--rf-danger-text)]">
+                      {error}
+                    </p>
+                  ) : parsedAmount >= 1000 ? (
+                    <p className="text-xs font-medium tabular-nums text-[var(--rf-muted)]">
+                      {formatINR(parsedAmount)}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setKeypadOpen(false)}
-                className="w-full h-11 rounded-xl rf-btn-primary text-sm font-medium flex items-center justify-center gap-1.5 rf-press cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>Done</span>
-              </button>
-            </div>
-          ) : (
-            <>
+
+              <>
               {/* Category Colored Chips */}
               <div>
                 <p className="text-xs font-medium text-[var(--rf-muted)] mb-2">
@@ -711,8 +689,7 @@ export function ExpenseFormSheet({
                   />
                 </div>
               </div>
-            </>
-          )}
+              </>
             </>
           )}
         </div>

@@ -14,7 +14,13 @@ import {
 import type { Expense, ThemeMode } from '../types/expense';
 import { formatINR } from '../utils/format';
 import { getTodayISO } from '../utils/dates';
-import { downloadCSV, expensesToCSV, parseExpensesCSV } from '../utils/csv';
+import {
+  buildSampleExpensesCSV,
+  downloadCSV,
+  expensesToCSV,
+  parseExpensesCSV,
+  SAMPLE_CSV_FILENAME,
+} from '../utils/csv';
 import { getUserFriendlyFirestoreError } from '../firebase';
 import {
   fetchAllExpenses,
@@ -139,7 +145,9 @@ export function SettingsScreen({
       const text = await file.text();
       const result = parseExpensesCSV(text);
       if (result.expenses.length === 0) {
-        onNotify('No valid expense rows found in that CSV file');
+        onNotify(
+          'No valid rows found. Expected header: date,amount,category,note and date format YYYY-MM-DD.'
+        );
         return;
       }
       setPendingImport({
@@ -150,6 +158,11 @@ export function SettingsScreen({
     } catch {
       onNotify('Could not read that CSV file');
     }
+  };
+
+  const handleDownloadSampleCSV = () => {
+    downloadCSV(buildSampleExpensesCSV(), SAMPLE_CSV_FILENAME);
+    onNotify(`Downloaded ${SAMPLE_CSV_FILENAME}`);
   };
 
   const handleConfirmImport = async (mode: 'merge' | 'replace') => {
@@ -267,6 +280,7 @@ export function SettingsScreen({
           ? err.message
           : 'Could not delete your account. Please try again.'
       );
+    } finally {
       setBusyAction('none');
     }
   };
@@ -339,14 +353,28 @@ export function SettingsScreen({
               <input
                 id="monthly-budget-input"
                 type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
+                inputMode="decimal"
+                pattern="[0-9]*[.,]?[0-9]*"
                 autoComplete="off"
                 placeholder="e.g. 15000"
                 value={budgetInput}
                 onChange={(e) => {
-                  const digitsOnly = e.target.value.replace(/\D/g, '');
-                  setBudgetInput(digitsOnly);
+                  const raw = e.target.value;
+                  const withNormalizedDecimal =
+                    !raw.includes('.') && (raw.match(/,/g) || []).length === 1
+                      ? raw.replace(',', '.')
+                      : raw.replace(/,/g, '');
+                  const cleaned = withNormalizedDecimal.replace(/[^0-9.]/g, '');
+                  const dotIdx = cleaned.indexOf('.');
+                  const normalized =
+                    dotIdx >= 0
+                      ? cleaned.slice(0, dotIdx + 1) + cleaned.slice(dotIdx + 1).replace(/\./g, '')
+                      : cleaned;
+                  const [intPartRaw, decPart] = normalized.split('.');
+                  const intPart = intPartRaw.replace(/^0+(?=\d)/, '').slice(0, 8);
+                  const nextValue =
+                    decPart !== undefined ? `${intPart || '0'}.${decPart.slice(0, 2)}` : intPart;
+                  setBudgetInput(nextValue);
                   if (budgetError) setBudgetError('');
                 }}
                 disabled={budgetLoading || busyAction === 'budget'}
@@ -424,7 +452,7 @@ export function SettingsScreen({
             Backup & restore
           </h2>
           <p className="text-xs text-[var(--rf-muted)] mt-1">
-            Expenses sync securely to your Google account in Cloud Firestore. Export or import CSV anytime for a full-account backup.
+            Expenses sync securely to your Google account in Cloud Firestore. Export or import a CSV anytime to back up your expenses.
           </p>
         </div>
 
@@ -484,26 +512,41 @@ export function SettingsScreen({
             onChange={handleFileSelected}
             className="hidden"
           />
+
+          <div className="px-4 sm:px-6 py-3.5 bg-[var(--rf-raised)]/40 space-y-2">
+            <p className="text-xs leading-relaxed text-[var(--rf-muted)]">
+              Not sure about the format? Download the sample, fill it in, and import it.
+            </p>
+            <button
+              type="button"
+              onClick={handleDownloadSampleCSV}
+              disabled={isBusy}
+              className="h-8 px-3 rounded-lg bg-[var(--rf-surface)] border border-[var(--rf-border)] hover:bg-[var(--rf-primary-soft)] text-xs font-medium text-[var(--rf-primary-text)] inline-flex items-center gap-1.5 rf-press cursor-pointer disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download sample CSV</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Cloud Data Summary (server-side aggregation) */}
+      {/* Your Expenses Summary (server-side aggregation) */}
       <section className="rf-card overflow-hidden animate-card-in stagger-5">
         <div className="p-4 sm:p-6 pb-3 sm:pb-4">
           <h2 className="text-base font-semibold text-[var(--rf-text)]">
-            Account data
+            Your expenses
           </h2>
           {statsLoading ? (
-            <p className="text-xs text-[var(--rf-muted)] mt-1 flex items-center gap-1.5">
+            <p className="text-xs text-[var(--rf-muted)] mt-1.5 flex items-center gap-1.5">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--rf-primary)]" />
               <span>Loading totals...</span>
             </p>
           ) : statsError ? (
-            <p className="text-xs text-[var(--rf-danger-text)] mt-1 font-medium">
+            <p className="text-xs text-[var(--rf-danger-text)] mt-1.5 font-medium">
               {statsError}
             </p>
           ) : (
-            <p className="text-xs text-[var(--rf-muted)] mt-1 tabular-nums">
+            <p className="text-xs text-[var(--rf-muted)] mt-1.5 tabular-nums">
               {totalCount} saved {totalCount === 1 ? 'expense' : 'expenses'} · Total {formatINR(totalAmount)}
             </p>
           )}

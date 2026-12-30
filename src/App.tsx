@@ -36,10 +36,16 @@ import {
   type ThemeMode,
 } from './types/expense';
 import {
+  clearExpenseDraft,
+  clearSessionState,
   loadDismissedLastWeek,
+  loadExpenseDraft,
   loadThemeMode,
+  loadViewState,
   saveDismissedLastWeek,
   saveThemeMode,
+  saveViewState,
+  type SavedExpenseDraft,
 } from './data/storage';
 import { auth, getUserFriendlyFirestoreError, googleProvider } from './firebase';
 import {
@@ -102,10 +108,32 @@ export default function App() {
   const [accountDeleted, setAccountDeleted] = useState(false);
   const [signedOutStep, setSignedOutStep] = useState<'welcome' | 'signin'>('welcome');
 
-  const [view, setView] = useState<'reports' | 'settings'>('reports');
-  const [period, setPeriod] = useState<PeriodTab>('Today');
+  const [launchState] = useState(() => {
+    let sharedSms: string | null = null;
+    let hasSharedTarget = false;
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const sharedText = [params.get('text'), params.get('title'), params.get('url')]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .join(' ')
+        .trim();
+      if (params.get('share') === 'sms' || sharedText) {
+        hasSharedTarget = true;
+        window.history.replaceState({}, '', window.location.pathname);
+        sharedSms = sharedText || null;
+      }
+    }
+    const viewState = loadViewState();
+    const draft = hasSharedTarget ? null : loadExpenseDraft();
+    return { sharedSms, viewState, draft };
+  });
+
+  const [view, setView] = useState<'reports' | 'settings'>(
+    launchState.viewState?.view ?? 'reports'
+  );
+  const [period, setPeriod] = useState<PeriodTab>(launchState.viewState?.period ?? 'Today');
   const [tabDir, setTabDir] = useState<'none' | 'left' | 'right'>('none');
-  const [offset, setOffset] = useState<number>(0);
+  const [offset, setOffset] = useState<number>(launchState.viewState?.offset ?? 0);
   const [selectedCategory, setSelectedCategory] = useState<ExpenseCategory | null>(null);
 
   // User monthly budget (stored on users/{uid}.monthlyBudget; 0 means unset)
@@ -135,21 +163,14 @@ export default function App() {
       : false
   );
 
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
-  const [pendingSharedSms, setPendingSharedSms] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const sharedText = [params.get('text'), params.get('title'), params.get('url')]
-      .filter((v): v is string => Boolean(v && v.trim()))
-      .join(' ')
-      .trim();
-    if (params.get('share') === 'sms' || sharedText) {
-      window.history.replaceState({}, '', window.location.pathname);
-      return sharedText || null;
-    }
-    return null;
-  });
+  const [restoredDraft, setRestoredDraft] = useState<SavedExpenseDraft | null>(
+    launchState.draft
+  );
+  const [sheetOpen, setSheetOpen] = useState(Boolean(launchState.draft));
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(
+    launchState.draft?.mode === 'edit' ? launchState.draft.editingExpense : null
+  );
+  const [pendingSharedSms, setPendingSharedSms] = useState<string | null>(launchState.sharedSms);
   const pendingOpenSettingsRef = useRef(false);
   const checkedOpenSettingsRef = useRef(false);
 
@@ -214,6 +235,10 @@ export default function App() {
     }
     saveThemeMode(themeMode);
   }, [isDark, themeMode]);
+
+  useEffect(() => {
+    saveViewState({ view, period, offset });
+  }, [view, period, offset]);
 
   useEffect(() => {
     return () => {
@@ -386,6 +411,7 @@ export default function App() {
   // Auto-open Add Expense SMS parser when text arrives via PWA share_target
   useEffect(() => {
     if (!authReady || !uid || loadingExpenses || !pendingSharedSms) return;
+    setRestoredDraft(null);
     setEditingExpense(null);
     setView('reports');
     setSheetOpen(true);
@@ -456,8 +482,16 @@ export default function App() {
   };
 
   const openAddExpense = () => {
+    clearExpenseDraft();
+    setRestoredDraft(null);
     setEditingExpense(null);
     setSheetOpen(true);
+  };
+
+  const closeExpenseSheet = () => {
+    clearExpenseDraft();
+    setRestoredDraft(null);
+    setSheetOpen(false);
   };
 
   const handleLoadMore = async () => {
@@ -686,6 +720,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    clearSessionState();
     await signOut(auth);
   };
 
@@ -695,25 +730,86 @@ export default function App() {
       throw new Error('Please sign in again before deleting your account.');
     }
 
+    const RECENT_SIGN_IN_MS = 4 * 60 * 1000;
+    const REAUTH_REFOCUS_GRACE_MS = 5_000;
+    const REAUTH_TIMEOUT_MS = 120_000;
+    const REAUTH_FAIL_MESSAGE =
+      "Couldn't confirm your sign-in. Tip: sign out, sign in again, and delete within 5 minutes.";
+
+    const reauthenticateWithGuard = (targetUser: User) =>
+      new Promise<Awaited<ReturnType<typeof reauthenticateWithPopup>>>((resolve, reject) => {
+        let settled = false;
+        let refocusTimer: number | null = null;
+        let maxTimer: number | null = null;
+
+        const cleanup = () => {
+          if (refocusTimer !== null) {
+            window.clearTimeout(refocusTimer);
+            refocusTimer = null;
+          }
+          if (maxTimer !== null) {
+            window.clearTimeout(maxTimer);
+            maxTimer = null;
+          }
+          window.removeEventListener('focus', scheduleRefocusCancel);
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+
+        const finishResolve = (cred: Awaited<ReturnType<typeof reauthenticateWithPopup>>) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(cred);
+        };
+
+        const finishReject = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        };
+
+        const scheduleRefocusCancel = () => {
+          if (settled || refocusTimer !== null) return;
+          refocusTimer = window.setTimeout(() => {
+            finishReject(new Error(REAUTH_FAIL_MESSAGE));
+          }, REAUTH_REFOCUS_GRACE_MS);
+        };
+
+        const handleVisibilityChange = () => {
+          if (document.visibilityState === 'visible') {
+            scheduleRefocusCancel();
+          }
+        };
+
+        maxTimer = window.setTimeout(() => {
+          finishReject(new Error(REAUTH_FAIL_MESSAGE));
+        }, REAUTH_TIMEOUT_MS);
+
+        window.addEventListener('focus', scheduleRefocusCancel);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        void reauthenticateWithPopup(targetUser, googleProvider).then(finishResolve, finishReject);
+      });
+
     const formatDeleteError = (err: unknown): Error => {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code)
           : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return new Error('Google verification was cancelled. Nothing was deleted.');
-      }
-      if (code === 'auth/popup-blocked') {
-        return new Error('Verification popup was blocked. Please allow popups and try again.');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/popup-blocked' ||
+        code === 'auth/requires-recent-login'
+      ) {
+        return new Error(REAUTH_FAIL_MESSAGE);
       }
       if (code === 'auth/network-request-failed') {
         return new Error('Network error. Check your connection and try again.');
       }
       if (code === 'auth/user-mismatch') {
         return new Error('Please verify using the same Google account you are signed in with.');
-      }
-      if (code === 'auth/requires-recent-login') {
-        return new Error('Please verify with Google again and retry deleting your account.');
       }
       const message = getUserFriendlyFirestoreError(
         err,
@@ -723,11 +819,32 @@ export default function App() {
     };
 
     try {
-      // Step 1: Re-authenticate with Google so a stolen session cannot delete the account
-      onProgress('Confirming your Google account...');
-      const credential = await reauthenticateWithPopup(currentUser, googleProvider);
-      if (credential.user.uid !== uid) {
-        throw new Error('Please verify using the same Google account you are signed in with.');
+      // Step 1: Skip re-auth when the last sign-in was within 4 minutes; otherwise guard the popup
+      const lastSignInStr = currentUser.metadata?.lastSignInTime;
+      const lastSignInMs = lastSignInStr ? Date.parse(lastSignInStr) : NaN;
+      const isRecentSignIn =
+        Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs < RECENT_SIGN_IN_MS;
+
+      if (!isRecentSignIn) {
+        onProgress('Confirming your Google account...');
+        try {
+          const credential = await reauthenticateWithGuard(currentUser);
+          if (credential.user.uid !== uid) {
+            throw new Error('Please verify using the same Google account you are signed in with.');
+          }
+        } catch (reauthErr) {
+          const code =
+            typeof reauthErr === 'object' && reauthErr !== null && 'code' in reauthErr
+              ? String((reauthErr as { code?: unknown }).code)
+              : '';
+          if (
+            code === 'auth/user-mismatch' ||
+            (reauthErr instanceof Error && reauthErr.message.includes('same Google account'))
+          ) {
+            throw new Error('Please verify using the same Google account you are signed in with.');
+          }
+          throw new Error(REAUTH_FAIL_MESSAGE);
+        }
       }
 
       // Step 2: Delete all expense documents in batches of up to 400
@@ -748,6 +865,7 @@ export default function App() {
         throw authErr;
       }
 
+      clearSessionState();
       setAccountDeleted(true);
       if (auth.currentUser) {
         await signOut(auth).catch(() => {});
@@ -756,6 +874,7 @@ export default function App() {
       if (err instanceof Error && !('code' in err)) {
         // Re-throw already friendly validation messages verbatim
         if (
+          err.message === REAUTH_FAIL_MESSAGE ||
           err.message.includes('same Google account') ||
           err.message.includes('sign in again')
         ) {
@@ -1639,6 +1758,8 @@ export default function App() {
                               isDark={isDark}
                               isLast={idx === group.items.length - 1}
                               onEdit={(exp) => {
+                                clearExpenseDraft();
+                                setRestoredDraft(null);
                                 setEditingExpense(exp);
                                 setSheetOpen(true);
                               }}
@@ -1688,10 +1809,11 @@ export default function App() {
       <ExpenseFormSheet
         isOpen={sheetOpen}
         editingExpense={editingExpense}
+        initialDraft={restoredDraft}
         initialSharedSms={pendingSharedSms}
         onConsumeSharedSms={() => setPendingSharedSms(null)}
         isDark={isDark}
-        onClose={() => setSheetOpen(false)}
+        onClose={closeExpenseSheet}
         onSave={handleSaveExpense}
         onDelete={handleDeleteExpense}
       />
