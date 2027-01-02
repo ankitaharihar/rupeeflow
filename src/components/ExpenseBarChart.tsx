@@ -35,7 +35,7 @@ export function ExpenseBarChart({ period, data, isDark }: ExpenseBarChartProps) 
   const showEveryNthLabel = barCount > 15 ? 5 : 1;
 
   return (
-    <section aria-label={title} className="rf-card p-5 sm:p-6">
+    <section aria-label={title} data-no-tab-swipe="true" className="rf-card p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4 mb-4 min-h-[28px]">
         <h2 className="text-base font-semibold text-[var(--rf-text)]">
           {title}

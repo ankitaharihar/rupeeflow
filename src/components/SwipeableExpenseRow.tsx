@@ -117,6 +117,7 @@ export function SwipeableExpenseRow({
 
   return (
     <div
+      data-swipe-row="true"
       className="grid"
       style={{
         gridTemplateRows: collapsing ? '0fr' : '1fr',

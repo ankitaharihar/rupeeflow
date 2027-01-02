@@ -181,6 +181,7 @@ export default function App() {
   const snackbarExitTimerRef = useRef<number | null>(null);
   const syncedProfileUidRef = useRef<string | null>(null);
   const accountDeletedRef = useRef(false);
+  const tabSwipeRef = useRef<{ x: number; y: number } | null>(null);
 
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark);
 
@@ -1168,8 +1169,76 @@ export default function App() {
       ? "This month's spend"
       : "This year's spend";
 
+  const selectPeriodTab = (tab: PeriodTab) => {
+    if (tab === period) return;
+    const prevIdx = PERIOD_TABS.indexOf(period);
+    const nextIdx = PERIOD_TABS.indexOf(tab);
+    setTabDir(nextIdx > prevIdx ? 'right' : 'left');
+    setPeriod(tab);
+    setOffset(0);
+    setSelectedCategory(null);
+  };
+
+  const handleTabSwipeStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    tabSwipeRef.current = null;
+    if (view !== 'reports' || sheetOpen || loadingExpenses || loadError) return;
+    if (e.touches.length !== 1) return;
+
+    const touch = e.touches[0];
+    const EDGE_GUARD_PX = 24;
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+    if (touch.clientX < EDGE_GUARD_PX || touch.clientX > viewportWidth - EDGE_GUARD_PX) {
+      return;
+    }
+
+    const target = e.target;
+    if (
+      target instanceof Element &&
+      target.closest(
+        '[data-swipe-row], [data-no-tab-swipe], [role="dialog"], [aria-modal="true"], input, textarea, select'
+      )
+    ) {
+      return;
+    }
+
+    tabSwipeRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTabSwipeMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length > 1) {
+      tabSwipeRef.current = null;
+    }
+  };
+
+  const handleTabSwipeEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = tabSwipeRef.current;
+    tabSwipeRef.current = null;
+    if (!start || view !== 'reports' || sheetOpen || e.changedTouches.length === 0) return;
+
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (Math.abs(dx) < 60 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+
+    const currentIdx = PERIOD_TABS.indexOf(period);
+    if (dx < 0 && currentIdx < PERIOD_TABS.length - 1) {
+      selectPeriodTab(PERIOD_TABS[currentIdx + 1]);
+    } else if (dx > 0 && currentIdx > 0) {
+      selectPeriodTab(PERIOD_TABS[currentIdx - 1]);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[var(--rf-bg)] text-[var(--rf-text)] animate-app-fade transition-colors duration-200">
+    <div
+      className="min-h-screen bg-[var(--rf-bg)] text-[var(--rf-text)] animate-app-fade transition-colors duration-200"
+      onTouchStart={handleTabSwipeStart}
+      onTouchMove={handleTabSwipeMove}
+      onTouchEnd={handleTabSwipeEnd}
+      onTouchCancel={() => {
+        tabSwipeRef.current = null;
+      }}
+    >
       {/* Top container enclosing Header, Tabs & Hero */}
       <div className={view === 'reports' ? 'rf-top-wash' : 'bg-[var(--rf-bg)]'}>
         {/* Top App Bar */}
@@ -1230,15 +1299,7 @@ export default function App() {
                     <button
                       key={tab}
                       type="button"
-                      onClick={() => {
-                        if (tab === period) return;
-                        const prevIdx = PERIOD_TABS.indexOf(period);
-                        const nextIdx = PERIOD_TABS.indexOf(tab);
-                        setTabDir(nextIdx > prevIdx ? 'right' : 'left');
-                        setPeriod(tab);
-                        setOffset(0);
-                        setSelectedCategory(null);
-                      }}
+                      onClick={() => selectPeriodTab(tab)}
                       className={`h-9 rounded-full text-[13px] font-medium rf-press cursor-pointer whitespace-nowrap transition-all duration-200 ease-out ${
                         active
                           ? 'bg-[var(--rf-primary-pill)] text-[var(--rf-primary-ink)] font-semibold shadow-sm'
